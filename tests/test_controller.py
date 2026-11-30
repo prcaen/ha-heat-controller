@@ -186,14 +186,23 @@ class TestSettingsFromConfig(unittest.TestCase):
         self.assertEqual(settings.day_start_weekend.total_seconds(), 7 * 3600)
         self.assertEqual(settings.day_end_weekend.total_seconds(), 22 * 3600)
         self.assertTrue(settings.notifications_enabled)
+        self.assertEqual(settings.early_stop_max_drop, 1.0)
+        self.assertEqual(settings.initial_early_stop_minutes, 30.0)
+        self.assertEqual(settings.max_early_stop_minutes, 90.0)
 
     def test_overrides_and_fallbacks(self):
         settings = settings_from_config(
-            {"outdoor_threshold": 5, "idle_setpoint": 14, "hysteresis": "oops"}
+            {
+                "outdoor_threshold": 5,
+                "idle_setpoint": 14,
+                "hysteresis": "oops",
+                "max_early_stop_minutes": 120,
+            }
         )
         self.assertEqual(settings.outdoor_threshold, 5.0)
         self.assertEqual(settings.idle_setpoint, 14.0)
         self.assertEqual(settings.hysteresis, 0.3)  # invalid -> default
+        self.assertEqual(settings.max_early_stop_minutes, 120.0)
 
     def test_midnight_times_are_not_replaced_by_defaults(self):
         # timedelta(0) is falsy: "00:00:00" must still be honored.

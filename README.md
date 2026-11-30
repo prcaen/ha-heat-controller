@@ -30,7 +30,15 @@ drives a soft overheating of the split rooms.
 - **Learning**: each room's heating speed (°C/h) is learned from the
   observed sessions and persisted; the pre-heating before the day period
   and before a planned return is (target − current) / rate, adjusted
-  with the weather forecast when a weather entity is configured.
+  with the weather forecast when a weather entity is configured. Each
+  room's **cooling speed** is learned the same way from its idle sessions.
+- **Early stop before the day end**: in the last minutes of the day
+  period, each room aims at the night setpoint instead of its day target
+  and lets its temperature drift down by at most a configurable drop
+  (1 °C default) — the duration is derived from the learned cooling
+  speed (30 min fixed until then, 90 min cap). The splits stop early and,
+  on cold days, the boiler setpoint drops to the night setpoint early
+  too; the solar surplus bonus still heats during that window.
 - **Notifications**: an optional notify service (with an optional target,
   e.g. `notify.send_message` with `notify.pierrick_phone`) receives the
   heating start/stop with the heated rooms, the active source and
@@ -74,7 +82,7 @@ drives a soft overheating of the split rooms.
 | `select.heating_heat_source_override` | select | Automatic / Heat pump / Boiler |
 | `datetime.heating_away_until` | datetime | absence end (date + time) |
 | `climate.heating_thermostat` | climate | thermostat card (room temp + setpoint) |
-| `number.heating_*` (16 entities) | number | the numeric settings |
+| `number.heating_*` (19 entities) | number | the numeric settings |
 | `time.heating_*` (5 entities) | time | week/weekend day period start/end, away return time |
 | `select.heating_split_fan_preset` | select | split fan preset (global) |
 | `switch.heating_split_fan_oscillating` | switch | split fan oscillation |
@@ -82,6 +90,7 @@ drives a soft overheating of the split rooms.
 | `binary_sensor.heating_boiler_demand` | binary_sensor | a trigger room (or a stalled split) is asking the boiler |
 | `sensor.<room>_heat_source` | sensor | per room: `idle` / `splits` / `boiler`, with the room's target, pre-heating and override state |
 | `sensor.<room>_learned_heating_rate` | sensor | per room: learned heating speed (°C/h) |
+| `sensor.<room>_learned_cooling_rate` | sensor | per room: learned cooling speed (°C/h, drives the early stop) |
 | `sensor.<room>_next_pre_heating` | sensor | per room: when the next pre-heating starts |
 | `select.<room>_fan_preset` | select | per room: split fan preset (`inherit` = the global setting) |
 
@@ -123,8 +132,9 @@ Settings → Devices and services → **Add integration** →
    schedule (day period start/end) and the away return time,
    and the hybrid settings (split offset, boiler demand setpoint,
    surplus threshold and bonus, fallback delay, minimum run/stop time,
-   pre-heating durations, manual override duration, fan preset and
-   oscillation, optional weather entity and notification service).
+   pre-heating durations, manual override duration, early stop (maximum
+   cooling, initial and maximum duration), fan preset and oscillation,
+   optional weather entity and notification service).
 
 All is then modifiable via **Configure** on the entry, or directly from a
 dashboard through the `number`/`time`/`select`/`switch` entities; settings
@@ -216,7 +226,18 @@ The hybrid regulation:
 - **Learning**: each room's heating speed is learned from the
   observed sessions and persisted; the pre-heating duration is
   (target − current) / rate, adjusted with the weather forecast when
-  a weather entity is configured.
+  a weather entity is configured. The cooling speed (°C/h) is learned
+  from the idle sessions (open windows/shutters excluded) and persisted
+  too.
+- **Early stop before the day end**: during the last minutes of the day
+  period (duration = `early_stop_max_drop` / learned cooling rate, fixed
+  `initial_early_stop_minutes` until a rate is learned, capped by
+  `max_early_stop_minutes`), each room switches to the night setpoint:
+  the splits stop early, the boiler triggers stop, and on cold days the
+  boiler itself follows the night setpoint instead of the day target —
+  the room cools down by at most `early_stop_max_drop` before the night
+  begins. A solar surplus bonus still heats during that window (free
+  heat is stored for the evening).
 - **Notifications**: an optional notify service (with an optional target,
   e.g. `notify.send_message` with `notify.pierrick_phone`) receives the
   heating start/stop with the heated rooms, the active source and

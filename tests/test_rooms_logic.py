@@ -20,6 +20,7 @@ update_fallback = rooms_logic.update_fallback
 detect_manual = rooms_logic.detect_manual
 detect_manual_climate = rooms_logic.detect_manual_climate
 ClimateCommand = rooms_logic.ClimateCommand
+update_cooling_learning = rooms_logic.update_cooling_learning
 update_learning = rooms_logic.update_learning
 update_room_states = rooms_logic.update_room_states
 
@@ -1229,6 +1230,219 @@ class TestCompressorCooperation(unittest.TestCase):
         self.assertTrue(house.room("c1").want_splits)
         self.assertFalse(house.room("c2").want_splits)
         self.assertFalse(house.room("c2").cooperative)
+
+
+class TestEarlyStop(unittest.TestCase):
+    """Early stop before the end of the day period (energy saving)."""
+
+    def setUp(self):
+        self.rooms = [room("salon", "Salon", "sensor.salon", target=19.5,
+                           thermostat_room=True, switches=("sw1",), climates=("cl1",))]
+        # Day period 07:00-22:00 on a Wednesday; the early-stop window
+        # below is the last 30 min before 22:00.
+        self.late = datetime(2026, 10, 21, 21, 40)
+
+    def test_minutes_fixed_until_a_cooling_rate_is_learned(self):
+        s = settings(initial_early_stop_minutes=30, max_early_stop_minutes=90)
+        state = states_of(self.rooms, {"salon": 19.5})["salon"]
+        self.assertEqual(rooms_logic.early_stop_minutes(s, state), 30)
+
+    def test_minutes_from_the_learned_cooling_rate_capped(self):
+        s = settings(early_stop_max_drop=1.0, max_early_stop_minutes=90)
+        state = states_of(self.rooms, {"salon": 19.5})["salon"]
+        state.cooling_rate = 0.5  # 0.5 C/h: a 1 C drop takes 120 min -> capped
+        self.assertAlmostEqual(rooms_logic.early_stop_minutes(s, state), 90)
+
+    def test_minutes_from_the_learned_cooling_rate(self):
+        s = settings(early_stop_max_drop=1.0, max_early_stop_minutes=180)
+        state = states_of(self.rooms, {"salon": 19.5})["salon"]
+        state.cooling_rate = 1.0  # 1 C/h: a 1 C drop takes 60 min
+        self.assertAlmostEqual(rooms_logic.early_stop_minutes(s, state), 60)
+
+    def test_window_is_the_last_minutes_of_the_day_period(self):
+        s = settings()
+        before = house_inputs(now=datetime(2026, 10, 21, 21, 20))
+        self.assertFalse(rooms_logic.early_stop_window(s, before, 30))
+        inside = house_inputs(now=datetime(2026, 10, 21, 21, 30))
+        self.assertTrue(rooms_logic.early_stop_window(s, inside, 30))
+        after = house_inputs(now=datetime(2026, 10, 21, 22, 0))  # night now
+        self.assertFalse(rooms_logic.early_stop_window(s, after, 30))
+
+    def test_early_stop_stops_the_splits_and_aims_at_night(self):
+        s = settings(initial_early_stop_minutes=30)
+        states = states_of(self.rooms, {"salon": 18.0})
+        states["salon"].splits_on = True
+        states["salon"].last_change = self.late - timedelta(minutes=30)
+        house = compute_house(s, house_inputs(now=self.late), self.rooms, states)
+        decision = house.room("salon")
+        self.assertTrue(decision.early_stop)
+        self.assertEqual(decision.target, 16.0)  # the night setpoint
+        self.assertFalse(decision.want_splits)  # 18.0 >= 16: the splits stop
+        self.assertFalse(decision.boiler_trigger_cold)
+        # Mild day: the boiler rests at the idle setpoint as usual.
+        self.assertEqual(house.boiler_setpoint, 12.0)
+
+    def test_no_early_stop_before_the_window(self):
+        s = settings(initial_early_stop_minutes=30)
+        now = datetime(2026, 10, 21, 21, 0)  # 60 min before 22:00
+        states = states_of(self.rooms, {"salon": 18.0})
+        states["salon"].splits_on = True
+        states["salon"].last_change = now - timedelta(minutes=30)
+        house = compute_house(s, house_inputs(now=now), self.rooms, states)
+        decision = house.room("salon")
+        self.assertFalse(decision.early_stop)
+        self.assertEqual(decision.target, 19.5)
+        self.assertTrue(decision.want_splits)  # 18.0 < 19.5: keeps heating
+
+    def test_early_stop_on_a_cold_day_lowers_the_boiler_setpoint(self):
+        s = settings(initial_early_stop_minutes=30)
+        states = states_of(self.rooms, {"salon": 18.0})
+        house = compute_house(
+            s, house_inputs(now=self.late, outdoor_temp=0.0), self.rooms, states
+        )
+        decision = house.room("salon")
+        self.assertTrue(decision.early_stop)
+        self.assertEqual(decision.target, 16.0)
+        self.assertFalse(decision.splits_allowed)
+        self.assertFalse(decision.want_splits)
+        # Cold day: the boiler follows the thermostat room, now at the
+        # night setpoint instead of the day target.
+        self.assertEqual(house.boiler_setpoint, 16.0)
+
+    def test_solar_bonus_still_heats_during_the_early_stop_window(self):
+        s = settings(initial_early_stop_minutes=30, solar_bonus=0.5)
+        states = states_of(self.rooms, {"salon": 19.0})
+        states["salon"].splits_on = True
+        states["salon"].last_change = self.late - timedelta(minutes=30)
+        inputs = house_inputs(
+            now=self.late, solar_bonus_active=True, production=2000.0, consumption=500.0
+        )
+        house = compute_house(s, inputs, self.rooms, states)
+        decision = house.room("salon")
+        self.assertFalse(decision.early_stop)  # free heat: no early stop
+        self.assertEqual(decision.target, 20.0)  # 19.5 + 0.5 bonus
+        self.assertTrue(decision.want_splits)  # 19.0 < 20.0
+
+    def test_no_early_stop_at_night_or_in_away_mode(self):
+        s = settings(initial_early_stop_minutes=30)
+        states = states_of(self.rooms, {"salon": 18.0})
+        night = compute_house(
+            s, house_inputs(now=datetime(2026, 10, 21, 23, 0)), self.rooms, states
+        )
+        self.assertFalse(night.room("salon").early_stop)
+        self.assertEqual(night.room("salon").target, 16.0)  # night anyway
+        away = compute_house(s, house_inputs(away_mode=True), self.rooms, states)
+        self.assertFalse(away.room("salon").early_stop)
+
+    def test_min_cycle_delays_the_early_stop(self):
+        s = settings(initial_early_stop_minutes=30, min_cycle_minutes=30)
+        states = states_of(self.rooms, {"salon": 18.0})
+        states["salon"].splits_on = True
+        states["salon"].last_change = self.late - timedelta(minutes=5)  # just started
+        house = compute_house(s, house_inputs(now=self.late), self.rooms, states)
+        decision = house.room("salon")
+        self.assertTrue(decision.early_stop)  # the window is active...
+        self.assertTrue(decision.want_splits)  # ...but the min cycle keeps the splits on
+
+    def test_no_early_stop_when_night_is_not_below_the_day_target(self):
+        s = settings(initial_early_stop_minutes=30, night_setpoint=21.0)
+        states = states_of(self.rooms, {"salon": 20.0})
+        house = compute_house(s, house_inputs(now=self.late), self.rooms, states)
+        self.assertFalse(house.room("salon").early_stop)
+        self.assertEqual(house.room("salon").target, 19.5)
+
+    def test_early_stop_uses_the_weekend_window(self):
+        s = settings(
+            initial_early_stop_minutes=30,
+            day_start_weekend=timedelta(hours=9),
+            day_end_weekend=timedelta(hours=23),
+        )
+        sat = datetime(2026, 10, 24, 22, 40)  # Saturday, last 30 min of 09:00-23:00
+        states = states_of(self.rooms, {"salon": 18.0})
+        states["salon"].splits_on = True
+        states["salon"].last_change = sat - timedelta(minutes=30)
+        house = compute_house(s, house_inputs(now=sat), self.rooms, states)
+        self.assertTrue(house.room("salon").early_stop)
+
+
+class TestCoolingLearning(unittest.TestCase):
+    """Learning of the cooling rate (°C/h), feeding the early stop."""
+
+    def setUp(self):
+        self.rooms = [room("salon", "Salon", "sensor.salon", target=19.5,
+                           thermostat_room=True, switches=("sw1",), climates=("cl1",))]
+        self.state = states_of(self.rooms, {"salon": 19.5})["salon"]
+        self.settings = settings()
+
+    def decision(self, temp, splits_on=False):
+        self.state.temp = temp
+        self.state.splits_on = splits_on
+        house = compute_house(self.settings, house_inputs(), self.rooms,
+                              {"salon": self.state})
+        return house.room("salon")
+
+    def test_session_produces_a_cooling_rate(self):
+        decision = self.decision(19.5)
+        update_cooling_learning(self.state, decision, NOW, False)
+        self.assertIsNotNone(self.state.cool_session)
+
+        # The room cools down over an hour, then heating starts.
+        later = NOW + timedelta(hours=1)
+        decision = self.decision(19.0)
+        learned = update_cooling_learning(self.state, decision, later, False)
+        self.assertFalse(learned)  # session still ongoing
+        decision = self.decision(19.0, splits_on=True)
+        learned = update_cooling_learning(self.state, decision, later, False)
+        self.assertTrue(learned)
+        self.assertAlmostEqual(self.state.cooling_rate, 0.5, places=3)
+
+    def test_short_session_is_ignored(self):
+        decision = self.decision(19.5)
+        update_cooling_learning(self.state, decision, NOW, False)
+        later = NOW + timedelta(minutes=10)  # below the minimum
+        decision = self.decision(19.4, splits_on=True)
+        learned = update_cooling_learning(self.state, decision, later, False)
+        self.assertFalse(learned)
+        self.assertIsNone(self.state.cooling_rate)
+
+    def test_rate_is_smoothed(self):
+        self.state.cooling_rate = 0.4
+        self.state.cool_session = {
+            "t0": NOW, "temp0": 19.5, "t": NOW + timedelta(hours=1), "temp": 18.5,
+        }
+        # Finalize directly: a 1 C/h sample with alpha 0.3.
+        learned = rooms_logic.finalize_cooling_session(self.state)
+        self.assertTrue(learned)
+        self.assertAlmostEqual(self.state.cooling_rate, 0.4 * 0.7 + 1.0 * 0.3, places=3)
+
+    def test_blocked_room_is_not_learned(self):
+        # An open window cools the room fast: it must not skew the rate.
+        decision = self.decision(19.5)
+        decision.window_blocked = True
+        update_cooling_learning(self.state, decision, NOW, False)
+        self.assertIsNone(self.state.cool_session)
+        self.assertIsNone(self.state.cooling_rate)
+
+    def test_boiler_heating_the_room_is_not_cooling(self):
+        decision = self.decision(18.0)  # below target, boiler on: heating
+        update_cooling_learning(self.state, decision, NOW, True)
+        self.assertIsNone(self.state.cool_session)
+
+    def test_boiler_on_but_room_at_target_counts_as_cooling(self):
+        decision = self.decision(19.5)
+        update_cooling_learning(self.state, decision, NOW, True)
+        self.assertIsNotNone(self.state.cool_session)
+
+    def test_early_stop_window_feeds_the_cooling_session(self):
+        s = settings(initial_early_stop_minutes=30)
+        now = datetime(2026, 10, 21, 21, 40)
+        self.state.temp = 18.5
+        self.state.splits_on = False
+        house = compute_house(s, house_inputs(now=now), self.rooms, {"salon": self.state})
+        decision = house.room("salon")
+        self.assertTrue(decision.early_stop)
+        update_cooling_learning(self.state, decision, now, False)
+        self.assertIsNotNone(self.state.cool_session)
 
 
 def tearDownModule():

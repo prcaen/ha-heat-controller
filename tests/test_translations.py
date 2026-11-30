@@ -69,6 +69,7 @@ class TestTranslations(unittest.TestCase):
                 "heating_state",
                 "heat_source",
                 "learned_rate",
+                "learned_cooling_rate",
                 "next_preheat",
             },
         )
