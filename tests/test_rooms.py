@@ -100,6 +100,7 @@ class TestRooms(unittest.TestCase):
                     "fan_preset": "low",
                     "preheat_with_splits": True,
                     "window_sensors": ["binary_sensor.fenetre_salon"],
+                    "shutters": ["cover.volet_salon"],
                 },
             )
         )
@@ -116,6 +117,7 @@ class TestRooms(unittest.TestCase):
         self.assertEqual(room.fan_preset_or("auto"), "low")
         self.assertTrue(room.preheat_with_splits)
         self.assertEqual(room.window_sensors, ("binary_sensor.fenetre_salon",))
+        self.assertEqual(room.shutters, ("cover.volet_salon",))
 
     def test_preheat_with_splits_off_by_default(self):
         rooms = self.room_module()
@@ -126,6 +128,7 @@ class TestRooms(unittest.TestCase):
         )
         self.assertFalse(room.preheat_with_splits)
         self.assertEqual(room.window_sensors, ())
+        self.assertEqual(room.shutters, ())
 
     def test_fan_preset_inherits_by_default(self):
         rooms = self.room_module()
@@ -240,6 +243,12 @@ class TestRooms(unittest.TestCase):
             [rooms.room_from_subentry(FakeSubentry("s1", "room", "Salon", changed_window))]
         )
         self.assertNotEqual(first, other_window)
+        # ...and so are the shutters.
+        changed_shutter = dict(data, shutters=["cover.volet"])
+        other_shutter = rooms.rooms_signature(
+            [rooms.room_from_subentry(FakeSubentry("s1", "room", "Salon", changed_shutter))]
+        )
+        self.assertNotEqual(first, other_shutter)
         # ...and so is the compressor.
         changed_comp = dict(data, compressor="comp1")
         other_comp = rooms.rooms_signature(

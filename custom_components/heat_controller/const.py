@@ -42,6 +42,7 @@ CONF_ROOM_FANS = "fans"
 CONF_ROOM_FAN_PRESET = "fan_preset"
 CONF_ROOM_PREHEAT_WITH_SPLITS = "preheat_with_splits"
 CONF_ROOM_WINDOW_SENSORS = "window_sensors"
+CONF_ROOM_SHUTTERS = "shutters"
 CONF_ROOM_COMPRESSOR = "compressor"
 
 # --- Settings ----------------------------------------------------------------

@@ -26,6 +26,7 @@ from .const import (
     CONF_ROOM_FOLLOW_ROOM,
     CONF_ROOM_NAME,
     CONF_ROOM_PREHEAT_WITH_SPLITS,
+    CONF_ROOM_SHUTTERS,
     CONF_ROOM_SWITCHES,
     CONF_ROOM_TARGET,
     CONF_ROOM_TEMP_SENSOR,
@@ -54,6 +55,7 @@ class RoomConfig:
     fan_preset: str = ROOM_FAN_PRESET_INHERIT  # per-room override, "inherit" = global
     preheat_with_splits: bool = False  # the PAC (splits) may pre-heat this room
     window_sensors: tuple[str, ...] = field(default_factory=tuple)  # open = on
+    shutters: tuple[str, ...] = field(default_factory=tuple)  # closed = blocked
     # The compressor (outdoor unit) the room's splits are connected to: the
     # rooms sharing a compressor join a running cycle (see rooms_logic).
     compressor: Optional[str] = None
@@ -128,6 +130,7 @@ def room_from_subentry(
         fan_preset=_fan_preset(data.get(CONF_ROOM_FAN_PRESET)),
         preheat_with_splits=bool(data.get(CONF_ROOM_PREHEAT_WITH_SPLITS, False)),
         window_sensors=_entities(data.get(CONF_ROOM_WINDOW_SENSORS)),
+        shutters=_entities(data.get(CONF_ROOM_SHUTTERS)),
         compressor=(str(compressor) if compressor else None),
     )
 
@@ -167,6 +170,7 @@ def rooms_signature(rooms: list[RoomConfig]) -> tuple:
             room.fan_preset,
             room.preheat_with_splits,
             room.window_sensors,
+            room.shutters,
             room.compressor,
         )
         for room in rooms
