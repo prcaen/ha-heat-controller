@@ -45,6 +45,9 @@
           "initial_preheat_minutes": "Durée de préchauffe avant qu'une vitesse soit apprise (min)",
           "max_preheat_minutes": "Durée maximale de préchauffe (min)",
           "manual_override_minutes": "Durée de l'override manuel d'un split (min)",
+          "early_stop_max_drop": "Refroidissement max avant la fin de journée (arrêt anticipé, °C)",
+          "initial_early_stop_minutes": "Durée d'arrêt anticipé avant qu'une vitesse de refroidissement soit apprise (min)",
+          "max_early_stop_minutes": "Durée maximale d'arrêt anticipé avant la fin de journée (min)",
           "weather_entity": "Entité météo (prévisions, optionnel)",
           "notify_service": "Service de notification (optionnel, ex. notify.mobile_app_telephone ou send_message)",
           "notify_target": "Cible de notification (optionnel, pour notify.send_message, ex. notify.pierrick_phone)",
@@ -99,6 +102,9 @@
           "initial_preheat_minutes": "Durée de préchauffe avant qu'une vitesse soit apprise (min)",
           "max_preheat_minutes": "Durée maximale de préchauffe (min)",
           "manual_override_minutes": "Durée de l'override manuel d'un split (min)",
+          "early_stop_max_drop": "Refroidissement max avant la fin de journée (arrêt anticipé, °C)",
+          "initial_early_stop_minutes": "Durée d'arrêt anticipé avant qu'une vitesse de refroidissement soit apprise (min)",
+          "max_early_stop_minutes": "Durée maximale d'arrêt anticipé avant la fin de journée (min)",
           "weather_entity": "Entité météo (prévisions, optionnel)",
           "notify_service": "Service de notification (optionnel, ex. notify.mobile_app_telephone ou send_message)",
           "notify_target": "Cible de notification (optionnel, pour notify.send_message, ex. notify.pierrick_phone)",
@@ -182,6 +188,9 @@
       },
       "learned_rate": {
         "name": "{room} vitesse de chauffe apprise"
+      },
+      "learned_cooling_rate": {
+        "name": "{room} vitesse de refroidissement apprise"
       },
       "next_preheat": {
         "name": "{room} prochaine préchauffe"
@@ -277,6 +286,15 @@
       },
       "manual_override_minutes": {
         "name": "Durée de l'override manuel"
+      },
+      "early_stop_max_drop": {
+        "name": "Refroidissement max en arrêt anticipé"
+      },
+      "initial_early_stop_minutes": {
+        "name": "Durée d'arrêt anticipé initiale"
+      },
+      "max_early_stop_minutes": {
+        "name": "Durée maximale d'arrêt anticipé"
       }
     },
     "time": {

@@ -36,6 +36,8 @@ from .logic import (
     SOURCE_BOILER,
     SOURCE_HEAT_PUMP,
     Settings,
+    at_time,
+    day_period_bounds,
     in_day_period,
     next_day_start,
 )
@@ -103,6 +105,10 @@ class RoomState:
     session: Optional[dict] = None  # heating session in progress
     rate: Optional[float] = None  # learned °C/h
     ref_outdoor: Optional[float] = None  # outdoor temp when the rate was learned
+    # Learned cooling rate (persisted by the controller), used by the
+    # early stop before the end of the day period.
+    cool_session: Optional[dict] = None  # cooling session in progress
+    cooling_rate: Optional[float] = None  # learned °C/h
     preheat_minutes: float = 0.0
     next_preheat: Optional[datetime] = None
     # Window cutoff: an open window stops the splits of the room.
@@ -179,6 +185,7 @@ class RoomDecision:
     next_preheat: Optional[datetime]
     boiler_trigger_cold: bool  # below target - hysteresis (trigger rooms)
     source: str
+    early_stop: bool = False  # the room aims at the night setpoint (day end)
     window_open: bool = False  # a window of the room is open
     window_blocked: bool = False  # the splits are blocked (open, or just closed)
     shutter_closed: bool = False  # a shutter (cover) of the room is closed
@@ -311,6 +318,34 @@ def preheat_window(
     return start <= now < next_start, start
 
 
+def early_stop_minutes(settings: Settings, state: RoomState) -> float:
+    """Duration of the early stop before the end of the day period.
+
+    The room may cool down by at most `early_stop_max_drop` before the
+    day period ends: the duration is max_drop / learned cooling rate,
+    capped by the maximum duration. A fixed duration is used until a
+    cooling rate has been learned.
+    """
+    if state.cooling_rate is not None and state.cooling_rate > 0.05:
+        minutes = settings.early_stop_max_drop / state.cooling_rate * 60
+    else:
+        minutes = settings.initial_early_stop_minutes
+    return min(minutes, settings.max_early_stop_minutes)
+
+
+def early_stop_window(settings: Settings, inputs: HouseInputs, minutes: float) -> bool:
+    """Whether `now` falls in the early-stop window before the day end.
+
+    Only meaningful in the day period: the window is the last `minutes`
+    of the day's slot (slots never cross midnight).
+    """
+    start, end = day_period_bounds(settings, inputs.now.weekday())
+    if start >= end:
+        return False
+    day_end = at_time(inputs.now, end)
+    return day_end - timedelta(minutes=minutes) <= inputs.now < day_end
+
+
 def compute_house(
     settings: Settings,
     inputs: HouseInputs,
@@ -359,14 +394,29 @@ def compute_house(
         effective_mode = MODE_DAY if preheating else mode
         # Soft overheating: on a surplus, split rooms aim slightly
         # above their day target (day only, when the splits may run).
-        if (
+        bonus_active = bool(
             effective_mode == MODE_DAY
             and inputs.solar_bonus_active
             and room.has_splits
             and base_target is not None
-        ):
+        )
+        if bonus_active:
             base_target = base_target + settings.solar_bonus
         target = room_target(settings, effective_mode, base_target)
+        # Early stop before the end of the day period: the room aims at
+        # the night setpoint instead of its day target, letting it cool
+        # down by at most `early_stop_max_drop` (duration from the learned
+        # cooling rate). Free solar heat (the surplus bonus) still heats.
+        early_stop = False
+        if mode == MODE_DAY and not preheating and not bonus_active and target is not None:
+            night_target = room_target(settings, MODE_NIGHT, None)
+            if (
+                night_target is not None
+                and night_target < target
+                and early_stop_window(settings, inputs, early_stop_minutes(settings, state))
+            ):
+                target = night_target
+                early_stop = True
         controllable = temp is not None and target is not None
         # Window cutoff: an open window stops the splits at once (the
         # minimum run/stop time is bypassed on the way down); once the
@@ -439,6 +489,7 @@ def compute_house(
                 next_preheat=next_preheat,
                 boiler_trigger_cold=trigger_cold,
                 source=SOURCE_IDLE,
+                early_stop=early_stop,
                 window_open=state.window_open,
                 window_blocked=window_blocked,
                 shutter_closed=state.shutter_closed,
@@ -811,4 +862,67 @@ def finalize_session(state: RoomState) -> bool:
             state.ref_outdoor = (
                 (1 - LEARNING_ALPHA) * state.ref_outdoor + LEARNING_ALPHA * outdoor
             )
+    return True
+
+
+def update_cooling_learning(
+    state: RoomState,
+    decision: RoomDecision,
+    now: datetime,
+    boiler_heating: bool,
+) -> bool:
+    """Learn the cooling rate (°C/h) of the room from idle sessions.
+
+    A session is a pass sequence where the room is not heated (splits
+    off, and the boiler not heating it either) and not blocked by an
+    open window or a closed shutter (ventilation would skew the rate).
+    Returns True when a session ended and produced (or updated) a rate:
+    the caller persists the learned values.
+    """
+    temp = decision.temp
+    target = decision.target
+    heating = state.splits_on or (
+        boiler_heating
+        and temp is not None
+        and target is not None
+        and temp < target
+    )
+    cooling = bool(
+        decision.controllable
+        and temp is not None
+        and not heating
+        and not decision.blocked
+    )
+    if cooling:
+        if state.cool_session is None:
+            state.cool_session = {"t0": now, "temp0": temp, "t": now, "temp": temp}
+            return False
+        state.cool_session["t"] = now
+        state.cool_session["temp"] = temp
+        if now - state.cool_session["t0"] > MAX_SESSION:
+            return finalize_cooling_session(state)
+        return False
+    if state.cool_session is not None:
+        return finalize_cooling_session(state)
+    return False
+
+
+def finalize_cooling_session(state: RoomState) -> bool:
+    """Fold the ongoing cooling session into the learned rate.
+    True when learned."""
+    session = state.cool_session
+    state.cool_session = None
+    if not session:
+        return False
+    hours = (session["t"] - session["t0"]).total_seconds() / 3600
+    drop = session["temp0"] - session["temp"]
+    if hours * 60 < MIN_SESSION.total_seconds() / 60 or drop < MIN_RISE:
+        return False
+    sample = min(max(drop / hours, 0.05), 5.0)
+    if state.cooling_rate is None:
+        state.cooling_rate = sample
+    else:
+        state.cooling_rate = (
+            (1 - LEARNING_ALPHA) * state.cooling_rate + LEARNING_ALPHA * sample
+        )
     return True

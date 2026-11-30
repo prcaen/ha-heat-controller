@@ -116,6 +116,11 @@ class Settings:
     initial_preheat_minutes: float = 60.0
     max_preheat_minutes: float = 180.0
     manual_override_minutes: float = 180.0  # a manual split change leaves the room alone
+    # Early stop before the end of the day period: the room then aims at
+    # the night setpoint and cools down by at most `early_stop_max_drop`.
+    early_stop_max_drop: float = 1.0
+    initial_early_stop_minutes: float = 30.0  # until a cooling rate is learned
+    max_early_stop_minutes: float = 90.0
     notifications_enabled: bool = True
 
 

@@ -1,8 +1,8 @@
 """Heat controller sensors: target setpoint, preheating duration, active source.
 
 In multi-room mode also: the global mode (with the solar surplus as
-attributes) and, per room, the heat source, the learned heating rate
-and the next pre-heating.
+attributes) and, per room, the heat source, the learned heating and
+cooling rates and the next pre-heating.
 """
 
 from __future__ import annotations
@@ -50,6 +50,7 @@ async def async_setup_entry(
                 [
                     HeatRoomSourceSensor(entry, shared, controller, room),
                     HeatRoomRateSensor(entry, shared, controller, room),
+                    HeatRoomCoolingRateSensor(entry, shared, controller, room),
                     HeatRoomNextPreheatSensor(entry, shared, controller, room),
                 ],
                 config_subentry_id=room.id,
@@ -228,6 +229,29 @@ class HeatRoomRateSensor(HeatRoomEntity, SensorEntity):
     def native_value(self) -> Optional[float]:
         state = self.room_state
         return state.rate if state else None
+
+
+class HeatRoomCoolingRateSensor(HeatRoomEntity, SensorEntity):
+    """Learned cooling speed of the room (°C/h), used by the early stop."""
+
+    _attr_native_unit_of_measurement = "°C/h"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:speedometer"
+
+    def __init__(
+        self,
+        entry: ConfigEntry,
+        shared: HeatState,
+        controller: HeatController,
+        room: RoomConfig,
+    ) -> None:
+        super().__init__(entry, shared, controller, room, "learned_cooling_rate")
+
+    @property
+    def native_value(self) -> Optional[float]:
+        state = self.room_state
+        return state.cooling_rate if state else None
 
 
 class HeatRoomNextPreheatSensor(HeatRoomEntity, SensorEntity):

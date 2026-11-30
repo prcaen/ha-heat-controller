@@ -59,8 +59,11 @@ from .const import (
     CONF_SURPLUS_THRESHOLD,
     CONF_FALLBACK_MINUTES,
     CONF_MIN_CYCLE_MINUTES,
+    CONF_EARLY_STOP_MAX_DROP,
+    CONF_INITIAL_EARLY_STOP_MINUTES,
     CONF_INITIAL_PREHEAT_MINUTES,
     CONF_MANUAL_OVERRIDE_MINUTES,
+    CONF_MAX_EARLY_STOP_MINUTES,
     CONF_MAX_PREHEAT_MINUTES,
     CONF_WEATHER_ENTITY,
     CONF_NOTIFY_SERVICE,
@@ -98,6 +101,7 @@ from .rooms_logic import (
     next_solar_bonus,
     resolve_target,
     set_manual_override,
+    update_cooling_learning,
     update_fallback,
     update_learning,
     update_room_states,
@@ -109,7 +113,7 @@ _LOGGER = logging.getLogger(__name__)
 HVAC_HEAT = "heat"
 HVAC_OFF = "off"
 
-STORAGE_VERSION = 1  # learned heating rates
+STORAGE_VERSION = 1  # learned heating and cooling rates
 FORECAST_CACHE_MINUTES = 30
 
 NOTIFICATION_TITLE = "Heat Controller"
@@ -231,6 +235,9 @@ def settings_from_config(config: Mapping[str, Any]) -> Settings:
         initial_preheat_minutes=number(CONF_INITIAL_PREHEAT_MINUTES),
         max_preheat_minutes=number(CONF_MAX_PREHEAT_MINUTES),
         manual_override_minutes=number(CONF_MANUAL_OVERRIDE_MINUTES),
+        early_stop_max_drop=number(CONF_EARLY_STOP_MAX_DROP),
+        initial_early_stop_minutes=number(CONF_INITIAL_EARLY_STOP_MINUTES),
+        max_early_stop_minutes=number(CONF_MAX_EARLY_STOP_MINUTES),
         split_fan_preset=str(config.get(CONF_SPLIT_FAN_PRESET, SETTING_DEFAULTS[CONF_SPLIT_FAN_PRESET])),
         split_fan_oscillating=bool(
             config.get(CONF_SPLIT_FAN_OSCILLATING, SETTING_DEFAULTS[CONF_SPLIT_FAN_OSCILLATING])
@@ -799,6 +806,11 @@ class HeatController:
                 boiler_heating,
             ):
                 learned = True
+            # Cooling rate learning (idle room, feeds the early stop).
+            if update_cooling_learning(
+                state, decision, house.now or dt_util.now(), boiler_heating
+            ):
+                learned = True
         if learned:
             self._save_learned_rates()
 
@@ -830,6 +842,7 @@ class HeatController:
                 continue
             state.rate = values.get("rate")
             state.ref_outdoor = values.get("ref_outdoor")
+            state.cooling_rate = values.get("cooling_rate")
 
     def _save_learned_rates(self) -> None:
         """Persist the learned rates (delayed, storage may be absent)."""
@@ -842,6 +855,7 @@ class HeatController:
                         room_id: {
                             "rate": state.rate,
                             "ref_outdoor": state.ref_outdoor,
+                            "cooling_rate": state.cooling_rate,
                         }
                         for room_id, state in self.room_states.items()
                     }
