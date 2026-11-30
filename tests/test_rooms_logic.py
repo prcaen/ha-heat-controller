@@ -18,6 +18,8 @@ HouseInputs = rooms_logic.HouseInputs
 compute_house = rooms_logic.compute_house
 update_fallback = rooms_logic.update_fallback
 detect_manual = rooms_logic.detect_manual
+detect_manual_climate = rooms_logic.detect_manual_climate
+ClimateCommand = rooms_logic.ClimateCommand
 update_learning = rooms_logic.update_learning
 update_room_states = rooms_logic.update_room_states
 
@@ -463,21 +465,73 @@ class TestManualOverride(unittest.TestCase):
         self.assertEqual(detect_manual(self.state, False, later), "unresponsive")
         self.assertIsNone(detect_manual(self.state, False, later + timedelta(minutes=1)))
 
-    def test_left_alone_room_is_not_regulated_until_the_transition(self):
+    def test_left_alone_room_stays_left_alone_across_a_mode_transition(self):
+        # The override started 30 min before night.
         self.state.override_mode = "day"
+        self.state.override_since = datetime(2026, 10, 21, 22, 30)
         house = compute_house(settings(), house_inputs(), self.rooms,
                               {"salon": self.state})
         decision = house.room("salon")
         self.assertTrue(decision.left_alone)
         self.assertFalse(decision.want_splits)
 
-        # Night comes: the override clears and the splits are cut.
+        # Night comes: the override lasts its configured duration, it is
+        # not cleared by the mode transition.
         night = house_inputs(now=datetime(2026, 10, 21, 23, 0))
         house = compute_house(settings(), night, self.rooms, {"salon": self.state})
         decision = house.room("salon")
-        self.assertFalse(decision.left_alone)
+        self.assertTrue(decision.left_alone)
         self.assertFalse(decision.splits_allowed)
+        self.assertEqual(self.state.override_mode, "day")
+
+    def test_override_expires_after_manual_override_minutes(self):
+        s = settings(manual_override_minutes=180)
+        self.state.override_mode = "day"
+        self.state.override_since = self.now - timedelta(minutes=179)
+        house = compute_house(s, house_inputs(), self.rooms, {"salon": self.state})
+        self.assertTrue(house.room("salon").left_alone)
+        self.assertEqual(self.state.override_mode, "day")
+
+        # 181 minutes later: the override is over, the room is driven again.
+        self.state.override_since = self.now - timedelta(minutes=181)
+        late = house_inputs(now=self.now + timedelta(minutes=181))
+        house = compute_house(s, late, self.rooms, {"salon": self.state})
+        self.assertFalse(house.room("salon").left_alone)
         self.assertIsNone(self.state.override_mode)
+        self.assertIsNone(self.state.override_since)
+        self.assertIsNone(self.state.cmd_on)
+        self.assertIsNone(self.state.last_want)
+
+    def test_detect_manual_climate_followed_command_is_confirmed(self):
+        cmd = ClimateCommand(hvac="heat", temp=21.5, time=self.now)
+        event = detect_manual_climate(cmd, "heat", 21.5, self.now + timedelta(minutes=3))
+        self.assertIsNone(event)
+        self.assertTrue(cmd.confirmed)
+
+    def test_detect_manual_climate_change_after_confirmation_is_manual(self):
+        cmd = ClimateCommand(hvac="heat", temp=21.5, time=self.now, confirmed=True)
+        later = self.now + timedelta(minutes=10)
+        # The setpoint of the split was changed by hand.
+        self.assertEqual(detect_manual_climate(cmd, "heat", 23.0, later), "manual")
+        # ... or its hvac mode.
+        cmd = ClimateCommand(hvac="heat", temp=21.5, time=self.now, confirmed=True)
+        self.assertEqual(detect_manual_climate(cmd, "off", 21.5, later), "manual")
+
+    def test_detect_manual_climate_command_never_followed_is_unresponsive_once(self):
+        cmd = ClimateCommand(hvac="heat", temp=21.5, time=self.now)
+        later = self.now + timedelta(minutes=3)
+        self.assertEqual(detect_manual_climate(cmd, "off", 21.5, later), "unresponsive")
+        self.assertIsNone(
+            detect_manual_climate(cmd, "off", 21.5, later + timedelta(minutes=1))
+        )
+
+    def test_detect_manual_climate_unwatched_hvac_is_not_manual(self):
+        # After a power cut the hvac mode is not watched (it may drop to
+        # off by itself); only the setpoint is.
+        cmd = ClimateCommand(hvac=None, temp=21.5, time=self.now, confirmed=True)
+        later = self.now + timedelta(minutes=10)
+        self.assertIsNone(detect_manual_climate(cmd, "off", 21.5, later))
+        self.assertEqual(detect_manual_climate(cmd, "off", 23.0, later), "manual")
 
 
 class TestMinCycle(unittest.TestCase):

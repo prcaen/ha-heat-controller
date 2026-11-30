@@ -81,6 +81,7 @@ CONF_FALLBACK_MINUTES = "fallback_minutes"
 CONF_MIN_CYCLE_MINUTES = "min_cycle_minutes"
 CONF_INITIAL_PREHEAT_MINUTES = "initial_preheat_minutes"
 CONF_MAX_PREHEAT_MINUTES = "max_preheat_minutes"
+CONF_MANUAL_OVERRIDE_MINUTES = "manual_override_minutes"
 CONF_WEATHER_ENTITY = "weather_entity"
 CONF_NOTIFY_SERVICE = "notify_service"
 CONF_NOTIFY_TARGET = "notify_target"
@@ -107,6 +108,7 @@ DEFAULT_FALLBACK_MINUTES = 120
 DEFAULT_MIN_CYCLE_MINUTES = 5
 DEFAULT_INITIAL_PREHEAT_MINUTES = 60
 DEFAULT_MAX_PREHEAT_MINUTES = 180
+DEFAULT_MANUAL_OVERRIDE_MINUTES = 180  # 3 h: a manual split change leaves the room alone
 DEFAULT_NOTIFICATIONS_ENABLED = True
 
 SPLIT_FAN_PRESET_OPTIONS = ("low", "medium", "high", "auto")
@@ -152,6 +154,7 @@ SETTING_DEFAULTS = {
     CONF_MIN_CYCLE_MINUTES: DEFAULT_MIN_CYCLE_MINUTES,
     CONF_INITIAL_PREHEAT_MINUTES: DEFAULT_INITIAL_PREHEAT_MINUTES,
     CONF_MAX_PREHEAT_MINUTES: DEFAULT_MAX_PREHEAT_MINUTES,
+    CONF_MANUAL_OVERRIDE_MINUTES: DEFAULT_MANUAL_OVERRIDE_MINUTES,
     CONF_WEATHER_ENTITY: "",
     CONF_NOTIFY_SERVICE: "",
     CONF_NOTIFY_TARGET: "",
@@ -220,6 +223,10 @@ SETTING_NUMBERS: dict[str, dict[str, Any]] = {
     CONF_MAX_PREHEAT_MINUTES: {
         "min": 0.0, "max": 480.0, "step": 5.0, "unit": "min",
         "device_class": "duration",
+    },
+    CONF_MANUAL_OVERRIDE_MINUTES: {
+        "min": 0.0, "max": 720.0, "step": 5.0, "unit": "min",
+        "device_class": "duration", "mode": "box",
     },
 }
 

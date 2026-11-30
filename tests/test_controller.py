@@ -628,6 +628,121 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
             )
         )
 
+    async def test_manual_switch_on_in_cold_weather_is_not_cut(self):
+        """Regression: cold outside, a split turned on by hand keeps
+        running — the manual override wins over the "splits not allowed"
+        forced stop."""
+        controller, shared, services, states = build(
+            outdoor="2.0",  # below the 3 °C threshold: splits not allowed
+            subentries=self.rooms_subentries(),
+        )
+        self.seed_room_states(states)
+        await controller._update_locked()  # forced stop, command recorded
+        state = controller.room_states["salon"]
+        self.assertEqual(state.cmd_on, False)
+        await controller._update_locked()  # the switches confirm OFF
+        self.assertTrue(state.confirmed)
+
+        # Someone turns a split on by hand, well after the command.
+        state.cmd_time = dt_util.now() - timedelta(minutes=5)
+        states.set("switch.salon_gauche", "on")
+        calls_before = len(services.calls)
+        await controller._update_locked()
+        self.assertEqual(state.override_mode, "day")
+        await controller._update_locked()
+        calls = summarise(services)
+        # The integration never cuts the manually started split, even
+        # though it is cold outside.
+        self.assertFalse(
+            any(
+                call[0] == "switch"
+                and call[1] == "turn_off"
+                and call[2].startswith("switch.salon")
+                for call in calls[calls_before:]
+            )
+        )
+        self.assertTrue(controller.room_states["salon"].splits_on)
+
+    async def test_manual_temperature_change_on_climate_leaves_room_alone(self):
+        """Regression: changing the split's setpoint by hand (climate
+        card) poses the override — the integration stops rewriting it."""
+        controller, shared, services, states = build(
+            subentries=self.rooms_subentries()
+        )
+        self.seed_room_states(states)
+        await controller._update_locked()  # splits on, setpoint pushed
+        state = controller.room_states["salon"]
+        self.assertIn("climate.salon_gauche", state.clim_cmd)
+        await controller._update_locked()  # the climate confirms the command
+        cmd = state.clim_cmd["climate.salon_gauche"]
+        self.assertTrue(cmd.confirmed)
+        self.assertEqual(cmd.temp, 21.5)
+
+        # Someone sets the split's temperature to 23 °C, well after the
+        # command.
+        cmd.time = dt_util.now() - timedelta(minutes=5)
+        attributes = dict(CLIMATE_ATTRIBUTES)
+        attributes["temperature"] = 23.0
+        states.set("climate.salon_gauche", "heat", attributes)
+        calls_before = len(services.calls)
+        await controller._update_locked()
+        self.assertEqual(state.override_mode, "day")
+        await controller._update_locked()
+        calls = summarise(services)
+        # No setpoint is rewritten on the manually changed climate.
+        self.assertFalse(
+            any(
+                call[0] == "climate"
+                and call[1] == "set_temperature"
+                and call[2] == "climate.salon_gauche"
+                for call in calls[calls_before:]
+            )
+        )
+
+    async def test_manual_hvac_change_on_climate_leaves_room_alone(self):
+        """Turning the split off by hand on its climate card poses the
+        override too (hvac mode is watched while the room is driven)."""
+        controller, shared, services, states = build(
+            subentries=self.rooms_subentries()
+        )
+        self.seed_room_states(states)
+        await controller._update_locked()
+        await controller._update_locked()
+        state = controller.room_states["salon"]
+        cmd = state.clim_cmd["climate.salon_gauche"]
+        self.assertTrue(cmd.confirmed)
+
+        cmd.time = dt_util.now() - timedelta(minutes=5)
+        states.set("climate.salon_gauche", "off", dict(CLIMATE_ATTRIBUTES))
+        await controller._update_locked()
+        self.assertEqual(state.override_mode, "day")
+
+    async def test_override_expires_and_the_room_is_driven_again(self):
+        controller, shared, services, states = build(
+            subentries=self.rooms_subentries()
+        )
+        self.seed_room_states(states)
+        await controller._update_locked()
+        state = controller.room_states["salon"]
+        # A manual override that started 200 min ago (default duration 180).
+        state.override_mode = "day"
+        state.override_since = dt_util.now() - timedelta(minutes=200)
+        await controller._update_locked()
+        self.assertIsNone(state.override_mode)
+        self.assertIsNone(state.override_since)
+        self.assertFalse(shared.house.room("salon").left_alone)
+
+        # The room is driven again: target reached, the split stops.
+        states.set("sensor.salon_temp", "19.6")
+        state.last_change = dt_util.now() - timedelta(minutes=10)
+        calls_before = len(services.calls)
+        await controller._update_locked()
+        calls = summarise(services)
+        self.assertIn(
+            ("switch", "turn_off", "switch.salon_gauche", None, None),
+            calls[calls_before:],
+        )
+
     async def test_hybrid_boiler_never_touches_the_hvac_mode(self):
         """Regression: the Netatmo only supports off/heat, not auto."""
         controller, shared, services, states = build(

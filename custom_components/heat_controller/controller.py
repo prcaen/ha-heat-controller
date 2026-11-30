@@ -59,6 +59,7 @@ from .const import (
     CONF_FALLBACK_MINUTES,
     CONF_MIN_CYCLE_MINUTES,
     CONF_INITIAL_PREHEAT_MINUTES,
+    CONF_MANUAL_OVERRIDE_MINUTES,
     CONF_MAX_PREHEAT_MINUTES,
     CONF_WEATHER_ENTITY,
     CONF_NOTIFY_SERVICE,
@@ -85,14 +86,17 @@ from .logic import (
 )
 from .rooms import RoomConfig, rooms_from_subentries, rooms_signature
 from .rooms_logic import (
+    ClimateCommand,
     HouseDecision,
     HouseInputs,
     RoomDecision,
     RoomState,
     compute_house,
     detect_manual,
+    detect_manual_climate,
     next_solar_bonus,
     resolve_target,
+    set_manual_override,
     update_fallback,
     update_learning,
     update_room_states,
@@ -116,6 +120,8 @@ NOTIFICATIONS: dict[str, dict[str, str]] = {
         "fallback": "The splits in {room} are not reaching the target: "
         "the boiler takes over.",
         "unresponsive": "The splits in {room} are not responding.",
+        "manual_override": "The splits in {room} were changed by hand: the "
+        "room is left alone for {minutes} min.",
         "surplus": "Solar surplus in use ({surplus} W): the split rooms are "
         "heated above their target (+{bonus} °C).",
         "window_open": "A window is open in {room}: its splits are stopped "
@@ -133,6 +139,8 @@ NOTIFICATIONS: dict[str, dict[str, str]] = {
         "fallback": "Les splits de {room} n'atteignent pas la cible : "
         "la chaudière prend le relais.",
         "unresponsive": "Le split de {room} ne répond pas.",
+        "manual_override": "Les splits de {room} ont été modifiés à la main : "
+        "la pièce est laissée tranquille pendant {minutes} min.",
         "surplus": "Surplus solaire utilisé ({surplus} W) : les pièces avec "
         "splits sont chauffées au-dessus de leur consigne (+{bonus} °C).",
         "window_open": "Une fenêtre est ouverte dans {room} : ses splits sont "
@@ -217,6 +225,7 @@ def settings_from_config(config: Mapping[str, Any]) -> Settings:
         min_cycle_minutes=number(CONF_MIN_CYCLE_MINUTES),
         initial_preheat_minutes=number(CONF_INITIAL_PREHEAT_MINUTES),
         max_preheat_minutes=number(CONF_MAX_PREHEAT_MINUTES),
+        manual_override_minutes=number(CONF_MANUAL_OVERRIDE_MINUTES),
         split_fan_preset=str(config.get(CONF_SPLIT_FAN_PRESET, SETTING_DEFAULTS[CONF_SPLIT_FAN_PRESET])),
         split_fan_oscillating=bool(
             config.get(CONF_SPLIT_FAN_OSCILLATING, SETTING_DEFAULTS[CONF_SPLIT_FAN_OSCILLATING])
@@ -507,21 +516,36 @@ class HeatController:
             elif not on and self._is_on(fan):
                 await self._call("fan", "turn_off", fan)
 
-    async def _push_setpoint(self, clim: str, setpoint: float) -> None:
-        """Set a climate's temperature, clamped to its own bounds."""
+    def _clamped_setpoint(self, clim: str, setpoint: float) -> Optional[float]:
+        """The setpoint clamped to the climate's own bounds, None if unavailable."""
         state = self.hass.states.get(clim)
         if not self._valid(state):
-            return
+            return None
         attributes = state.attributes if state else {}  # type: ignore[union-attr]
-        target = target_temperature(
+        return target_temperature(
             setpoint,
             step=float(attributes.get("target_temp_step") or 0.5),
             minimum=float(attributes.get("min_temp") or 5.0),
             maximum=float(attributes.get("max_temp") or 30.0),
         )
-        current = self._current_temperature(attributes)
+
+    async def _push_setpoint(
+        self, clim: str, setpoint: float
+    ) -> tuple[Optional[float], bool]:
+        """Set a climate's temperature, clamped to its own bounds.
+
+        Returns (clamped target, whether a command was sent): the caller
+        records the command to tell a later change apart from a manual one.
+        """
+        target = self._clamped_setpoint(clim, setpoint)
+        if target is None:
+            return None, False
+        state = self.hass.states.get(clim)
+        current = self._current_temperature(state.attributes if state else {})
         if current != target:
             await self._call("climate", "set_temperature", clim, temperature=target)
+            return target, True
+        return target, False
 
     @staticmethod
     def _current_temperature(attributes: Mapping[str, Any]) -> float:
@@ -557,15 +581,46 @@ class HeatController:
                 await self._notify("window_open", room=room.name)
             if not window_open:
                 state.window_notified = False
-            # A split changed by someone else: leave the room alone until
-            # the next mode transition. A command never followed is
+            # A split changed by someone else (power switch, climate
+            # setpoint or hvac mode): leave the room alone for
+            # `manual_override_minutes`. A command never followed is
             # reported once as unresponsive.
-            event = detect_manual(state, state.splits_on, dt_util.now())
+            now = dt_util.now()
+            event = detect_manual(state, state.splits_on, now)
+            if event is None:
+                # Watch the climate entities against the last pushed
+                # command, like the switches above.
+                for clim in room.climates:
+                    climate_state = self.hass.states.get(clim)
+                    if not self._valid(climate_state):
+                        continue
+                    cmd = state.clim_cmd.get(clim)
+                    if cmd is None:
+                        continue
+                    raw_temp = climate_state.attributes.get("temperature")
+                    try:
+                        actual_temp = (
+                            float(raw_temp) if raw_temp is not None else None
+                        )
+                    except (TypeError, ValueError):
+                        actual_temp = None
+                    event = detect_manual_climate(
+                        cmd, climate_state.state, actual_temp, now
+                    )
+                    if event == "manual":
+                        set_manual_override(state, now)
+                    if event is not None:
+                        break
             if event == "manual":
+                minutes = int(self.settings.manual_override_minutes)
                 _LOGGER.info(
                     "The splits of room %s were changed manually; the room "
-                    "is left alone until the next mode transition",
+                    "is left alone for %d min",
                     room.name,
+                    minutes,
+                )
+                await self._notify(
+                    "manual_override", room=room.name, minutes=minutes
                 )
             elif event == "unresponsive":
                 _LOGGER.warning(
@@ -855,6 +910,19 @@ class HeatController:
         except Exception:  # noqa: BLE001 - missing service or entity
             _LOGGER.warning("Could not send the %s notification", key, exc_info=True)
 
+    @staticmethod
+    def _release_climate_hvac(state: RoomState, room: RoomConfig) -> None:
+        """Stop watching the climates' hvac mode after a power cut.
+
+        The setpoint is still watched (it survives an hvac off), but the
+        hvac mode may drop to off by itself when the power is cut: that is
+        not a manual action.
+        """
+        for clim in room.climates:
+            cmd = state.clim_cmd.get(clim)
+            if cmd is not None:
+                cmd.hvac = None
+
     async def _apply_room(self, room: RoomConfig, decision: RoomDecision) -> None:
         """Apply the splits decision of one room."""
         if not room.has_splits:
@@ -865,7 +933,7 @@ class HeatController:
         if decision.window_blocked:
             # Open (or just closed) window: everything off, like
             # switching the heating off — power switches, climate modes
-            # and fans.
+            # and fans. Safety first, even over a manual override.
             for switch in room.switches:
                 await self._power_off(switch)
             for clim in room.climates:
@@ -874,6 +942,10 @@ class HeatController:
                     await self._call(
                         "climate", "set_hvac_mode", clim, hvac_mode=HVAC_OFF
                     )
+                    cmd = state.clim_cmd.setdefault(clim, ClimateCommand())
+                    cmd.hvac = HVAC_OFF
+                    cmd.time = now
+                    cmd.confirmed = False
             for fan in room.fans:
                 if self._is_on(fan):
                     await self._call("fan", "turn_off", fan)
@@ -886,11 +958,20 @@ class HeatController:
             state.last_want = False
             return
 
+        if decision.left_alone:
+            # Manual override: the room is not driven — even when the
+            # splits are not allowed (cold outside, night, away, forced
+            # boiler): a split turned on or set by hand keeps running
+            # until the override expires (manual_override_minutes).
+            _LOGGER.debug("Room %s left alone (manual override)", room.name)
+            return
+
         if not decision.splits_allowed:
             # Forced stop (night, away, cold outside): only through the
             # power switches, whatever the room sensor says.
             for switch in room.switches:
                 await self._power_off(switch)
+            self._release_climate_hvac(state, room)
             if state.last_want is not False:
                 # New command: the switches must follow it (the
                 # confirmation is checked on the next passes).
@@ -898,11 +979,6 @@ class HeatController:
                 state.cmd_time = now
                 state.confirmed = False
             state.last_want = False
-            return
-
-        if decision.left_alone:
-            # Manual override: the room is not driven.
-            _LOGGER.debug("Room %s left alone (manual override)", room.name)
             return
 
         if not decision.controllable:
@@ -913,6 +989,7 @@ class HeatController:
         if not decision.want_splits:
             for switch in room.switches:
                 await self._power_off(switch)
+            self._release_climate_hvac(state, room)
             if state.last_want is not False:
                 state.cmd_on = False
                 state.cmd_time = now
@@ -936,16 +1013,30 @@ class HeatController:
 
         for clim in room.climates:
             climate_state = self.hass.states.get(clim)
+            hvac_sent = False
             if climate_state is not None and climate_state.state != HVAC_HEAT:
                 await self._call("climate", "set_hvac_mode", clim, hvac_mode=HVAC_HEAT)
                 await asyncio.sleep(HVAC_MODE_DELAY_SECONDS)
+                hvac_sent = True
             if decision.cooperative and decision.temp is not None:
                 # Held by the compressor group: aim at the current
                 # temperature, not at the target.
                 setpoint = decision.temp + self.settings.split_offset
             else:
                 setpoint = (decision.target or 0.0) + self.settings.split_offset
-            await self._push_setpoint(clim, setpoint)
+            clamped, temp_sent = await self._push_setpoint(clim, setpoint)
+            # Record the command pushed to this climate: a later change
+            # that we did not send is a manual action (override).
+            cmd = state.clim_cmd.setdefault(clim, ClimateCommand())
+            if hvac_sent or temp_sent:
+                cmd.time = now
+                cmd.confirmed = False
+            else:
+                cmd.confirmed = True  # the climate already sits at the command
+                if cmd.time is None:
+                    cmd.time = now  # adopt the current state as the baseline
+            cmd.hvac = HVAC_HEAT
+            cmd.temp = clamped
 
         # Fan preset and oscillation are (re)applied on each start; the
         # preset may be overridden per room ("inherit" uses the global one).

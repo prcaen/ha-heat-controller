@@ -54,6 +54,24 @@ PROGRESS_STEP = 0.2
 
 
 @dataclass
+class ClimateCommand:
+    """Last command pushed to one climate entity of a room.
+
+    Used to tell a change made by the integration apart from a manual
+    one: `hvac`/`temp` are the commanded values (a None component is not
+    watched, e.g. the hvac mode after a power cut, which may drop to off
+    by itself), `time`/`confirmed`/`unresponsive_notified` mirror the
+    power-switch command tracking.
+    """
+
+    hvac: Optional[str] = None
+    temp: Optional[float] = None
+    time: Optional[datetime] = None
+    confirmed: bool = False
+    unresponsive_notified: bool = False
+
+
+@dataclass
 class RoomState:
     """Runtime state of a room, owned by the controller."""
 
@@ -77,6 +95,9 @@ class RoomState:
     confirmed: bool = False  # the switches had followed the command
     unresponsive_notified: bool = False
     override_mode: Optional[str] = None  # mode during which the room is left alone
+    override_since: Optional[datetime] = None  # when the manual override started
+    # Last command pushed to each climate entity of the room (per entity id).
+    clim_cmd: dict[str, ClimateCommand] = field(default_factory=dict)
     last_change: Optional[datetime] = None  # when the switches last changed state
     # Learned heating rate (persisted by the controller).
     session: Optional[dict] = None  # heating session in progress
@@ -302,11 +323,19 @@ def compute_house(
     for room in rooms:
         state = states.setdefault(room.id, RoomState(room))
         temp = state.temp
-        # A manual override only lasts until the next mode transition.
-        if state.override_mode is not None and state.override_mode != mode:
+        # A manual override lasts `manual_override_minutes` (default 3 h)
+        # from the manual action, whatever the mode transitions meanwhile.
+        if (
+            state.override_since is not None
+            and inputs.now - state.override_since
+            >= timedelta(minutes=settings.manual_override_minutes)
+        ):
             state.override_mode = None
+            state.override_since = None
             state.cmd_on = None
             state.confirmed = False
+            state.last_want = None
+            state.clim_cmd.clear()
         left_alone = state.override_mode is not None
         base_target = resolve_target(rooms, room)
         # Pre-heating: a room switches to "day" ahead of the schedule
@@ -567,9 +596,9 @@ def detect_manual(
     """Watch the switches against the last command.
 
     Returns "manual" when a split that had followed our command was
-    changed by someone else (the room is then left alone until the next
-    mode transition), "unresponsive" once when a command was never
-    followed, None otherwise.
+    changed by someone else (the room is then left alone for
+    `manual_override_minutes`), "unresponsive" once when a command was
+    never followed, None otherwise.
     """
     if state.cmd_on is None or state.cmd_time is None:
         return None
@@ -581,13 +610,55 @@ def detect_manual(
         return None
     if state.confirmed:
         # It followed our command, then changed: manual action.
-        state.override_mode = state.mode
-        state.cmd_on = None
-        state.cmd_time = None
-        state.confirmed = False
+        set_manual_override(state, now)
         return "manual"
     if not state.unresponsive_notified:
         state.unresponsive_notified = True
+        return "unresponsive"
+    return None
+
+
+def set_manual_override(state: RoomState, now: datetime) -> None:
+    """Start a manual override: the room is left alone for
+    `manual_override_minutes` (the expiry is applied in `compute_house`)."""
+    state.override_mode = state.mode
+    state.override_since = now
+    state.cmd_on = None
+    state.cmd_time = None
+    state.confirmed = False
+    state.last_want = None
+    state.clim_cmd.clear()
+
+
+def detect_manual_climate(
+    cmd: ClimateCommand,
+    actual_hvac: str,
+    actual_temp: Optional[float],
+    now: datetime,
+) -> Optional[str]:
+    """Watch one climate entity against the last pushed command.
+
+    Like `detect_manual` for the power switches: returns "manual" when a
+    climate that had followed our command was changed by someone else
+    (setpoint or hvac mode), "unresponsive" once when a command was never
+    followed, None otherwise. A None component of the command is not
+    watched; an unknown actual temperature is not watched either.
+    """
+    if cmd.time is None:
+        return None
+    match = (cmd.hvac is None or actual_hvac == cmd.hvac) and (
+        cmd.temp is None or actual_temp is None or actual_temp == cmd.temp
+    )
+    if match:
+        cmd.confirmed = True
+        cmd.unresponsive_notified = False
+        return None
+    if now - cmd.time < UNRESPONSIVE_GRACE:
+        return None
+    if cmd.confirmed:
+        return "manual"
+    if not cmd.unresponsive_notified:
+        cmd.unresponsive_notified = True
         return "unresponsive"
     return None
 
