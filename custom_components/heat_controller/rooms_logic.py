@@ -89,6 +89,9 @@ class RoomState:
     window_was_open: bool = False  # previous pass (closing edge detection)
     window_closed_at: Optional[datetime] = None  # last closing instant
     window_notified: bool = False  # the cutoff notification was sent
+    # Shutter cutoff: a closed shutter (cover) stops the splits of the room.
+    shutter_closed: bool = False  # observed state of the shutter covers
+    shutter_notified: bool = False  # the cutoff notification was sent
     # Held by the compressor group (previous cycle): the room runs only
     # because another room of the same compressor is requesting heat.
     cooperative: bool = False
@@ -157,7 +160,13 @@ class RoomDecision:
     source: str
     window_open: bool = False  # a window of the room is open
     window_blocked: bool = False  # the splits are blocked (open, or just closed)
+    shutter_closed: bool = False  # a shutter (cover) of the room is closed
     cooperative: bool = False  # held by the compressor group (not a requester)
+
+    @property
+    def blocked(self) -> bool:
+        """The splits of the room are cut off (open window or closed shutter)."""
+        return self.window_blocked or self.shutter_closed
 
 
 @dataclass
@@ -345,6 +354,11 @@ def compute_house(
             and inputs.now - state.window_closed_at
             < timedelta(minutes=WINDOW_RECLOSE_DELAY_MINUTES)
         )
+        # A closed shutter blocks the splits like an open window, but
+        # without the restart delay: once all the shutters are open
+        # again, the splits may run (the minimum cycle time still
+        # applies on the way up).
+        blocked = window_blocked or state.shutter_closed
 
         # The splits do not run while pre-heating, unless the room opted
         # in: its splits (the PAC) then do the pre-heating of this room.
@@ -352,7 +366,7 @@ def compute_house(
             outdoor_ok
             and effective_mode == MODE_DAY
             and (not preheating or room.preheat_with_splits)
-            and not window_blocked
+            and not blocked
         )
 
         if room.has_splits and controllable and room_allowed and not left_alone:
@@ -364,13 +378,14 @@ def compute_house(
                 want = temp < target - settings.hysteresis
             # Compressor protection: a non-forced change of state waits
             # for the minimum run/stop time since the last change. The
-            # window cutoff is forced: it stops the splits immediately.
+            # window/shutter cutoff is forced: it stops the splits
+            # immediately.
             if (
                 want != state.splits_on
                 and state.last_change is not None
                 and (inputs.now - state.last_change)
                 < timedelta(minutes=settings.min_cycle_minutes)
-                and not (window_blocked and state.splits_on)
+                and not (blocked and state.splits_on)
             ):
                 want = state.splits_on
         else:
@@ -397,6 +412,7 @@ def compute_house(
                 source=SOURCE_IDLE,
                 window_open=state.window_open,
                 window_blocked=window_blocked,
+                shutter_closed=state.shutter_closed,
             )
         )
 
@@ -448,7 +464,7 @@ def compute_house(
                     decision.controllable
                     and decision.splits_allowed
                     and not decision.left_alone
-                    and not decision.window_blocked
+                    and not decision.blocked
                     and decision.temp is not None
                     and decision.target is not None
                     and decision.target - settings.hysteresis

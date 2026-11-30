@@ -31,6 +31,7 @@ from custom_components.heat_controller.const import (
     CONF_ROOM_FOLLOW_ROOM,
     CONF_ROOM_NAME,
     CONF_ROOM_PREHEAT_WITH_SPLITS,
+    CONF_ROOM_SHUTTERS,
     CONF_ROOM_SWITCHES,
     CONF_ROOM_TARGET,
     CONF_ROOM_TEMP_SENSOR,
@@ -171,6 +172,7 @@ class TestSchemas(unittest.TestCase):
                 CONF_ROOM_FAN_PRESET,
                 CONF_ROOM_PREHEAT_WITH_SPLITS,
                 CONF_ROOM_WINDOW_SENSORS,
+                CONF_ROOM_SHUTTERS,
             },
         )
         # No followable room yet: the follow selector is absent.
@@ -259,6 +261,42 @@ class TestSchemas(unittest.TestCase):
                 }
             )[CONF_ROOM_WINDOW_SENSORS],
             ["binary_sensor.fenetre_1", "binary_sensor.fenetre_2"],
+        )
+
+    def test_room_shutters_selector(self):
+        schema = config_flow._room_schema([])
+        fields = {
+            key.schema if isinstance(key, vol.Marker) else key: value
+            for key, value in schema.schema.items()
+        }
+        selector = fields[CONF_ROOM_SHUTTERS]
+        config = selector.config
+        get = (
+            (lambda k: config[k])
+            if isinstance(config, dict)
+            else (lambda k: getattr(config, k))
+        )
+        # Recent HA versions normalize domain to a list.
+        def one(value):
+            return value[0] if isinstance(value, list) else value
+
+        self.assertEqual(one(get("domain")), "cover")
+        self.assertTrue(get("multiple"))
+        base = {
+            CONF_ROOM_NAME: "Chambre parentale",
+            CONF_ROOM_TEMP_SENSOR: "sensor.chambre",
+            CONF_ROOM_TARGET: 19.0,
+        }
+        # Optional: absent by default, several accepted.
+        self.assertNotIn(CONF_ROOM_SHUTTERS, schema(base))
+        self.assertEqual(
+            schema(
+                {
+                    **base,
+                    CONF_ROOM_SHUTTERS: ["cover.volet_1", "cover.volet_2"],
+                }
+            )[CONF_ROOM_SHUTTERS],
+            ["cover.volet_1", "cover.volet_2"],
         )
 
     def test_room_schema_compressor_selector(self):

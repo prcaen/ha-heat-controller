@@ -19,6 +19,7 @@ from typing import Any, Callable, Mapping, Optional
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    STATE_CLOSED,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -120,6 +121,8 @@ NOTIFICATIONS: dict[str, dict[str, str]] = {
         "heated above their target (+{bonus} °C).",
         "window_open": "A window is open in {room}: its splits are stopped "
         "until it is closed.",
+        "shutter_closed": "A shutter is closed in {room}: its splits are "
+        "stopped until it is opened.",
         "heating_start": "Heating started in {rooms} — source: {source}, "
         "target {target} °C (outdoor {outdoor} °C).",
         "heating_stop": "Heating stopped in {rooms}.",
@@ -137,6 +140,8 @@ NOTIFICATIONS: dict[str, dict[str, str]] = {
         "splits sont chauffées au-dessus de leur consigne (+{bonus} °C).",
         "window_open": "Une fenêtre est ouverte dans {room} : ses splits sont "
         "arrêtés jusqu'à sa fermeture.",
+        "shutter_closed": "Un volet est fermé dans {room} : ses splits sont "
+        "arrêtés jusqu'à son ouverture.",
         "heating_start": "Chauffage enclenché dans {rooms} — source : {source}, "
         "consigne {target} °C (extérieur {outdoor} °C).",
         "heating_stop": "Chauffage arrêté dans {rooms}.",
@@ -302,6 +307,7 @@ class HeatController:
         watched.extend(room.sensor for room in self.rooms if room.sensor)
         for room in self.rooms:
             watched.extend(sensor for sensor in room.window_sensors if sensor)
+            watched.extend(shutter for shutter in room.shutters if shutter)
         self._cancel.append(
             async_track_state_change_event(self.hass, watched, self._on_state_change)
         )
@@ -459,6 +465,23 @@ class HeatController:
     def _valid(state: Optional[State]) -> bool:
         return state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
+    def _cover_closed(self, entity_id: str) -> bool:
+        """A shutter (cover) counts as closed on the state `closed` (or a
+        position of 0); an unavailable or unknown cover does not block
+        the splits."""
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return False
+        if state.state == STATE_CLOSED:
+            return True
+        position = state.attributes.get("current_position")
+        if position is not None:
+            try:
+                return float(position) <= 0
+            except (TypeError, ValueError):
+                return False
+        return False
+
     async def _wait_switch_on(self, entity_id: str, timeout: int) -> bool:
         """Wait for the power switch to turn on, like the YAML wait_template."""
         waited = 0.0
@@ -557,6 +580,18 @@ class HeatController:
                 await self._notify("window_open", room=room.name)
             if not window_open:
                 state.window_notified = False
+            # Shutter covers: any closed shutter blocks the splits; an
+            # unavailable or unknown cover counts as open (no block).
+            shutter_closed = any(
+                self._cover_closed(shutter) for shutter in room.shutters
+            )
+            state.shutter_closed = shutter_closed
+            if shutter_closed and actual_on and not state.shutter_notified:
+                # A running split is cut because of a closed shutter.
+                state.shutter_notified = True
+                await self._notify("shutter_closed", room=room.name)
+            if not shutter_closed:
+                state.shutter_notified = False
             # A split changed by someone else: leave the room alone until
             # the next mode transition. A command never followed is
             # reported once as unresponsive.
@@ -862,10 +897,10 @@ class HeatController:
         state = self.room_states[room.id]
         now = dt_util.now()
 
-        if decision.window_blocked:
-            # Open (or just closed) window: everything off, like
-            # switching the heating off — power switches, climate modes
-            # and fans.
+        if decision.blocked:
+            # Open (or just closed) window, or closed shutter:
+            # everything off, like switching the heating off — power
+            # switches, climate modes and fans.
             for switch in room.switches:
                 await self._power_off(switch)
             for clim in room.climates:

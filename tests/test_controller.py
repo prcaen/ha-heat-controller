@@ -1097,5 +1097,112 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(controller._source_label(False), "boiler")
 
 
+class TestShutterCutoff(unittest.IsolatedAsyncioTestCase):
+    """A closed shutter (cover) of a room prohibits its splits."""
+
+    def setUp(self):
+        patcher = patch.object(controller_module.asyncio, "sleep", _fast_sleep)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def rooms_subentries():
+        return {
+            "chambre": FakeSubentry("chambre", "Chambre parentale", {
+                "name": "Chambre parentale",
+                "temperature_sensor": "sensor.chambre_temp",
+                "target": 19.5,
+                "thermostat_room": True,
+                "switches": ["switch.chambre"],
+                "climates": ["climate.chambre"],
+                "shutters": ["cover.volet_chambre"],
+            }),
+        }
+
+    def seed(self, states, temp="17.0", switch="on", climate="heat", cover="closed"):
+        states.set("sensor.chambre_temp", temp)
+        states.set("switch.chambre", switch)
+        states.set("climate.chambre", climate, dict(CLIMATE_ATTRIBUTES))
+        states.set(
+            "cover.volet_chambre", cover,
+            {"current_position": 0 if cover == "closed" else 100},
+        )
+
+    def test_cover_closed_detection(self):
+        controller, _, _, states = build(subentries=self.rooms_subentries())
+        states.set("cover.a", "closed")
+        self.assertTrue(controller._cover_closed("cover.a"))
+        states.set("cover.b", "open", {"current_position": 100})
+        self.assertFalse(controller._cover_closed("cover.b"))
+        # A position of 0 counts as closed even with state "open".
+        states.set("cover.c", "open", {"current_position": 0})
+        self.assertTrue(controller._cover_closed("cover.c"))
+        states.set("cover.d", "opening", {"current_position": 40})
+        self.assertFalse(controller._cover_closed("cover.d"))
+        # Unavailable/unknown/missing covers do not block the splits.
+        states.set("cover.e", "unavailable")
+        self.assertFalse(controller._cover_closed("cover.e"))
+        states.set("cover.f", "unknown")
+        self.assertFalse(controller._cover_closed("cover.f"))
+        self.assertFalse(controller._cover_closed("cover.missing"))
+
+    async def test_closed_shutter_stops_the_running_split(self):
+        controller, shared, services, states = build(
+            subentries=self.rooms_subentries()
+        )
+        self.seed(states)
+        await controller._update_locked()
+        calls = summarise(services)
+        state = controller.room_states["chambre"]
+        self.assertTrue(state.shutter_closed)
+        decision = shared.house.room("chambre")
+        self.assertTrue(decision.blocked)
+        self.assertFalse(decision.want_splits)
+        self.assertIn(("switch", "turn_off", "switch.chambre", None, None), calls)
+        self.assertIn(
+            ("climate", "set_hvac_mode", "climate.chambre", "off", None), calls
+        )
+
+    async def test_closed_shutter_sends_a_notification_once(self):
+        controller, shared, services, states = build(
+            entry_data={
+                "notify_service": "send_message",
+                "notifications_enabled": True,
+            },
+            subentries=self.rooms_subentries(),
+        )
+        self.seed(states)
+        await controller._update_locked()
+        self.assertTrue(
+            any(
+                call[0] == "notify"
+                and "shutter" in str(call[2].get("message", ""))
+                for call in services.calls
+            )
+        )
+        # Second pass with the split already off: no repeat.
+        services.calls.clear()
+        states.set("switch.chambre", "off")
+        await controller._update_locked()
+        self.assertFalse(any(call[0] == "notify" for call in services.calls))
+
+    async def test_open_shutter_lets_the_split_run(self):
+        controller, shared, services, states = build(
+            subentries=self.rooms_subentries()
+        )
+        self.seed(states, switch="off", climate="off", cover="open")
+        await controller._update_locked()
+        state = controller.room_states["chambre"]
+        self.assertFalse(state.shutter_closed)
+        decision = shared.house.room("chambre")
+        self.assertFalse(decision.blocked)
+        self.assertTrue(decision.want_splits)
+        calls = summarise(services)
+        self.assertIn(("switch", "turn_on", "switch.chambre", None, None), calls)
+        self.assertIn(
+            ("climate", "set_hvac_mode", "climate.chambre", "heat", None), calls
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
