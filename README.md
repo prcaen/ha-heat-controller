@@ -20,7 +20,11 @@ drives a soft overheating of the split rooms.
   with a ±threshold hysteresis band so the splits' own consumption
   cannot flip the mode.
 - **Safety nets**: a running split that stalls asks the boiler, a split
-  changed by hand leaves its room alone, non-forced state changes wait
+  changed by hand (power switch, setpoint or hvac mode on its climate
+  entity) leaves its room alone for a configurable duration (3 h
+  default, `manual_override_minutes`) — even when the splits are not
+  allowed (cold outside, night, forced boiler); only an open window
+  still cuts the splits immediately. Non-forced state changes wait
   for the minimum run/stop time, and commands are sent only once the
   switches confirm ON and the climate entities are available.
 - **Learning**: each room's heating speed (°C/h) is learned from the
@@ -70,7 +74,7 @@ drives a soft overheating of the split rooms.
 | `select.heating_heat_source_override` | select | Automatic / Heat pump / Boiler |
 | `datetime.heating_away_until` | datetime | absence end (date + time) |
 | `climate.heating_thermostat` | climate | thermostat card (room temp + setpoint) |
-| `number.heating_*` (15 entities) | number | the numeric settings |
+| `number.heating_*` (16 entities) | number | the numeric settings |
 | `time.heating_*` (5 entities) | time | week/weekend day period start/end, away return time |
 | `select.heating_split_fan_preset` | select | split fan preset (global) |
 | `switch.heating_split_fan_oscillating` | switch | split fan oscillation |
@@ -119,8 +123,8 @@ Settings → Devices and services → **Add integration** →
    schedule (day period start/end) and the away return time,
    and the hybrid settings (split offset, boiler demand setpoint,
    surplus threshold and bonus, fallback delay, minimum run/stop time,
-   pre-heating durations, fan preset and oscillation, optional weather
-   entity and notification service).
+   pre-heating durations, manual override duration, fan preset and
+   oscillation, optional weather entity and notification service).
 
 All is then modifiable via **Configure** on the entry, or directly from a
 dashboard through the `number`/`time`/`select`/`switch` entities; settings
@@ -194,10 +198,14 @@ The hybrid regulation:
   setpoint (it still answers the trigger rooms' demand).
 - **Safety nets**: a running split that does not progress by 0.2 °C
   for the fallback delay (2 h default) asks the boiler; a split
-  changed by hand leaves its room alone until the next mode
-  transition; non-forced state changes wait for the minimum run/stop
-  time; commands are sent only once the switches confirm ON and the
-  climate entities are available.
+  changed by hand — power switch, setpoint or hvac mode on its climate
+  entity — leaves its room alone for the manual override duration
+  (3 h default, adjustable via `manual_override_minutes`), whatever
+  the mode transitions and even when the splits are not allowed (cold
+  outside, night, away, forced boiler); only an open window still cuts
+  the splits immediately; non-forced state changes wait for the
+  minimum run/stop time; commands are sent only once the switches
+  confirm ON and the climate entities are available.
 - **Learning**: each room's heating speed is learned from the
   observed sessions and persisted; the pre-heating duration is
   (target − current) / rate, adjusted with the weather forecast when

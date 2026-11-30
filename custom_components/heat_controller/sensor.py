@@ -7,7 +7,7 @@ and the next pre-heating.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from homeassistant.components.sensor import (
@@ -19,6 +19,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .controller import HeatController
@@ -188,12 +189,20 @@ class HeatRoomSourceSensor(HeatRoomEntity, SensorEntity):
         decision = (self._shared.house or None) and self._shared.house.room(
             self._room.id
         )
+        remaining: Optional[int] = None
+        if state.override_mode is not None and state.override_since is not None:
+            duration = timedelta(
+                minutes=self._controller.settings.manual_override_minutes
+            )
+            left = duration - (dt_util.now() - state.override_since)
+            remaining = max(0, int(left.total_seconds() // 60))
         return {
             "temperature": state.temp,
             "target": state.target,
             "room_mode": state.mode,
             "preheating": bool(decision and decision.preheating),
             "manual_override": state.override_mode is not None,
+            "override_remaining_minutes": remaining,
             "boiler_fallback": state.fallback,
         }
 
