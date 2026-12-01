@@ -116,9 +116,9 @@ class TestSplitsAllowed(unittest.TestCase):
         )
         self.assertFalse(house.splits_allowed)
 
-    def test_unknown_outdoor_still_allowed(self):
+    def test_unknown_outdoor_uses_the_boiler(self):
         house = compute_house(settings(), house_inputs(outdoor_temp=None), [], {})
-        self.assertTrue(house.splits_allowed)
+        self.assertFalse(house.splits_allowed)
 
     def test_night_and_away_block_the_splits(self):
         night = house_inputs(now=datetime(2026, 10, 21, 23, 0))
@@ -238,6 +238,18 @@ class TestBoiler(unittest.TestCase):
         house = compute_house(
             settings(), house_inputs(outdoor_temp=0.0), self.rooms, states
         )
+        self.assertTrue(house.boiler_demand)
+        self.assertEqual(house.boiler_setpoint, 21.0)  # max(normal, demand)
+
+    def test_unknown_outdoor_boiler_mode_trigger_rooms_demand_the_boiler(self):
+        states = states_of(self.rooms, {"salon": 19.0, "cuisine": 18.0, "bain": 18.5})
+        house = compute_house(
+            settings(), house_inputs(outdoor_temp=None), self.rooms, states
+        )
+        self.assertFalse(house.splits_allowed)
+        self.assertFalse(house.room("salon").want_splits)  # splits not allowed
+        self.assertTrue(house.room("cuisine").boiler_trigger_cold)
+        self.assertTrue(house.room("bain").boiler_trigger_cold)
         self.assertTrue(house.boiler_demand)
         self.assertEqual(house.boiler_setpoint, 21.0)  # max(normal, demand)
 

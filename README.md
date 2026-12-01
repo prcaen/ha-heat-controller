@@ -183,8 +183,8 @@ detection.
 
 The hybrid regulation:
 
-- **Mild day** (outdoor at or above the threshold, or sensor
-  unavailable): the splits regulate each room — start below
+- **Mild day** (outdoor at or above the threshold): the splits
+  regulate each room — start below
   target − hysteresis, stop at the target, setpoint = target +
   offset. The boiler rests at the idle setpoint and rises to the
   demand setpoint while a trigger room is below its target, until all
@@ -194,7 +194,8 @@ The hybrid regulation:
   without a consumption sensor) the split rooms aim slightly above
   their target, with a ±threshold hysteresis band so the splits' own
   consumption cannot flip the mode.
-- **Cold day, night or absence**: the splits are off and the boiler
+- **Cold day, night or absence** (an unavailable outdoor sensor counts
+  as cold: the boiler is used): the splits are off and the boiler
   follows the thermostat room's effective target (raised to the
   demand setpoint while a room still asks for heat). The **pre-heating
   is done by the boiler by default** — before the day period or before
