@@ -1212,5 +1212,84 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(controller._source_label(False), "boiler")
 
 
+class TestSplitBlockButton(unittest.IsolatedAsyncioTestCase):
+    """The per-room button: one press blocks the splits for 1 hour."""
+
+    def setUp(self):
+        patcher = patch.object(controller_module.asyncio, "sleep", _fast_sleep)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def rooms_subentries():
+        return {
+            "chambre": FakeSubentry("chambre", "Chambre parentale", {
+                "name": "Chambre parentale",
+                "temperature_sensor": "sensor.chambre_temp",
+                "target": 19.5,
+                "thermostat_room": True,
+                "switches": ["switch.chambre"],
+                "climates": ["climate.chambre"],
+            }),
+        }
+
+    def seed(self, states, temp="17.0", switch="on", climate="heat"):
+        states.set("sensor.chambre_temp", temp)
+        states.set("switch.chambre", switch)
+        states.set("climate.chambre", climate, dict(CLIMATE_ATTRIBUTES))
+
+    async def test_press_blocks_the_split_for_one_hour_and_cuts_it(self):
+        controller, shared, services, states = build(
+            entry_data={
+                "notify_service": "send_message",
+                "notifications_enabled": True,
+            },
+            subentries=self.rooms_subentries(),
+        )
+        self.seed(states)
+        await controller.async_block_split("chambre")
+        state = controller.room_states["chambre"]
+        self.assertIsNotNone(state.block_until)
+        self.assertGreater(state.block_until, dt_util.now() + timedelta(minutes=59))
+        self.assertLessEqual(
+            state.block_until, dt_util.now() + timedelta(minutes=60)
+        )
+        # A notification is sent through the configured notify service.
+        self.assertTrue(
+            any(
+                call[0] == "notify"
+                and "blocked" in str(call[2].get("message", ""))
+                for call in services.calls
+            )
+        )
+        # The next pass cuts the running split at once.
+        services.calls.clear()
+        await controller._update_locked()
+        calls = summarise(services)
+        self.assertTrue(shared.house.room("chambre").blocked)
+        self.assertIn(("switch", "turn_off", "switch.chambre", None, None), calls)
+        self.assertIn(
+            ("climate", "set_hvac_mode", "climate.chambre", "off", None), calls
+        )
+
+    async def test_expired_block_lets_the_split_run_again(self):
+        controller, shared, services, states = build(
+            subentries=self.rooms_subentries()
+        )
+        self.seed(states, switch="off", climate="off")
+        controller.room_states["chambre"].block_until = (
+            dt_util.now() - timedelta(minutes=1)
+        )
+        await controller._update_locked()
+        state = controller.room_states["chambre"]
+        self.assertIsNone(state.block_until)  # expired: cleared
+        decision = shared.house.room("chambre")
+        self.assertFalse(decision.blocked)
+        self.assertTrue(decision.want_splits)
+        self.assertIn(
+            ("switch", "turn_on", "switch.chambre", None, None), summarise(services)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

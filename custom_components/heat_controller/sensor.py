@@ -204,6 +204,9 @@ class HeatRoomSourceSensor(HeatRoomEntity, SensorEntity):
             "manual_override": state.override_mode is not None,
             "override_remaining_minutes": remaining,
             "boiler_fallback": state.fallback,
+            "split_blocked_until": (
+                state.block_until.isoformat() if state.block_until else None
+            ),
         }
 
 

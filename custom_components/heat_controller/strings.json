@@ -150,6 +150,11 @@
         "name": "Boiler demand"
       }
     },
+    "button": {
+      "block_split_1h": {
+        "name": "Block the splits for 1 h ({room})"
+      }
+    },
     "sensor": {
       "target_setpoint": {
         "name": "Target setpoint"

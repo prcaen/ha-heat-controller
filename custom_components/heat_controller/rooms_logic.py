@@ -111,6 +111,9 @@ class RoomState:
     window_was_open: bool = False  # previous pass (closing edge detection)
     window_closed_at: Optional[datetime] = None  # last closing instant
     window_notified: bool = False  # the cutoff notification was sent
+    # Timed split block (the per-room button): the splits are prohibited
+    # until this instant.
+    block_until: Optional[datetime] = None
     # Held by the compressor group (previous cycle): the room runs only
     # because another room of the same compressor is requesting heat.
     cooperative: bool = False
@@ -179,7 +182,13 @@ class RoomDecision:
     source: str
     window_open: bool = False  # a window of the room is open
     window_blocked: bool = False  # the splits are blocked (open, or just closed)
+    time_blocked: bool = False  # a timed split block (button) is active
     cooperative: bool = False  # held by the compressor group (not a requester)
+
+    @property
+    def blocked(self) -> bool:
+        """The splits of the room are cut off (open window or active block)."""
+        return self.window_blocked or self.time_blocked
 
 
 @dataclass
@@ -379,6 +388,16 @@ def compute_house(
             and inputs.now - state.window_closed_at
             < timedelta(minutes=WINDOW_RECLOSE_DELAY_MINUTES)
         )
+        # Timed split block (the per-room button): active until
+        # `block_until`; like the window cutoff but with no restart delay
+        # once it expires (the minimum cycle time still applies on the
+        # way up).
+        time_blocked = (
+            state.block_until is not None and inputs.now < state.block_until
+        )
+        if state.block_until is not None and not time_blocked:
+            state.block_until = None  # expired
+        blocked = window_blocked or time_blocked
 
         # The splits do not run while pre-heating, unless the room opted
         # in: its splits (the PAC) then do the pre-heating of this room.
@@ -386,7 +405,7 @@ def compute_house(
             outdoor_ok
             and effective_mode == MODE_DAY
             and (not preheating or room.preheat_with_splits)
-            and not window_blocked
+            and not blocked
         )
 
         if room.has_splits and controllable and room_allowed and not left_alone:
@@ -398,13 +417,14 @@ def compute_house(
                 want = temp < target - settings.hysteresis
             # Compressor protection: a non-forced change of state waits
             # for the minimum run/stop time since the last change. The
-            # window cutoff is forced: it stops the splits immediately.
+            # window/block cutoff is forced: it stops the splits
+            # immediately.
             if (
                 want != state.splits_on
                 and state.last_change is not None
                 and (inputs.now - state.last_change)
                 < timedelta(minutes=settings.min_cycle_minutes)
-                and not (window_blocked and state.splits_on)
+                and not (blocked and state.splits_on)
             ):
                 want = state.splits_on
         else:
@@ -431,6 +451,7 @@ def compute_house(
                 source=SOURCE_IDLE,
                 window_open=state.window_open,
                 window_blocked=window_blocked,
+                time_blocked=time_blocked,
             )
         )
 
@@ -439,8 +460,8 @@ def compute_house(
     # requesting room, another room of the same compressor whose
     # temperature sits in the hysteresis band joins the cycle instead of
     # starting its own right after; a held room stops with the requesting
-    # room. Rooms with an open window, a manual override, no usable
-    # sensor or splits not allowed never join.
+    # room. Rooms with an open window, an active split block, a manual
+    # override, no usable sensor or splits not allowed never join.
     by_compressor: dict[str, list[RoomDecision]] = {}
     for decision in decisions:
         compressor = states[decision.room_id].config.compressor
@@ -482,7 +503,7 @@ def compute_house(
                     decision.controllable
                     and decision.splits_allowed
                     and not decision.left_alone
-                    and not decision.window_blocked
+                    and not decision.blocked
                     and decision.temp is not None
                     and decision.target is not None
                     and decision.target - settings.hysteresis

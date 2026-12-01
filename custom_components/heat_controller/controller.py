@@ -72,6 +72,7 @@ from .const import (
     DOMAIN,
     SETTING_DEFAULTS,
     HVAC_MODE_DELAY_SECONDS,
+    SPLIT_BLOCK_MINUTES,
     POLL_INTERVAL_SECONDS,
     SERVICE_TIMEOUT_SECONDS,
     STARTUP_DELAY_SECONDS,
@@ -126,6 +127,8 @@ NOTIFICATIONS: dict[str, dict[str, str]] = {
         "heated above their target (+{bonus} °C).",
         "window_open": "A window is open in {room}: its splits are stopped "
         "until it is closed.",
+        "split_blocked": "Split heating is blocked in {room} for 1 hour "
+        "(until {when}).",
         "heating_start": "Heating started in {rooms} — source: {source}, "
         "target {target} °C (outdoor {outdoor} °C).",
         "heating_stop": "Heating stopped in {rooms}.",
@@ -145,6 +148,8 @@ NOTIFICATIONS: dict[str, dict[str, str]] = {
         "splits sont chauffées au-dessus de leur consigne (+{bonus} °C).",
         "window_open": "Une fenêtre est ouverte dans {room} : ses splits sont "
         "arrêtés jusqu'à sa fermeture.",
+        "split_blocked": "Chauffage par le split interdit dans {room} pendant "
+        "1 h (jusqu'à {when}).",
         "heating_start": "Chauffage enclenché dans {rooms} — source : {source}, "
         "consigne {target} °C (extérieur {outdoor} °C).",
         "heating_stop": "Chauffage arrêté dans {rooms}.",
@@ -298,7 +303,7 @@ class HeatController:
     async def async_start(self) -> None:
         """Start listening and heartbeat, then first pass."""
         self._store = Store(self.hass, STORAGE_VERSION, f"{DOMAIN}.{self.entry_id}")
-        await self._load_learned_rates()
+        await self._load_room_state()
         watched = [
             entity
             for entity in (
@@ -345,6 +350,23 @@ class HeatController:
     def request_update(self) -> None:
         """Request a control pass (user action, setting change)."""
         self.hass.async_create_task(self.async_update())
+
+    async def async_block_split(self, room_id: str) -> None:
+        """Block the splits of a room for SPLIT_BLOCK_MINUTES (the per-room
+        button): the block is persisted and a control pass is requested,
+        which cuts a running split at once."""
+        state = self.room_states.get(room_id)
+        if state is None:
+            return
+        until = dt_util.now() + timedelta(minutes=SPLIT_BLOCK_MINUTES)
+        state.block_until = until
+        self._save_room_state()
+        await self._notify(
+            "split_blocked",
+            room=state.config.name,
+            when=dt_util.as_local(until).strftime("%H:%M"),
+        )
+        self.request_update()
 
     @callback
     def _on_state_change(self, event: Event) -> None:
@@ -765,7 +787,7 @@ class HeatController:
             ):
                 learned = True
         if learned:
-            self._save_learned_rates()
+            self._save_room_state()
 
         for room, decision in zip(self.rooms, house.rooms):
             await self._apply_room(room, decision)
@@ -784,8 +806,8 @@ class HeatController:
             and state.attributes.get("hvac_action") == "heating"
         )
 
-    async def _load_learned_rates(self) -> None:
-        """Restore the learned heating rates from the store."""
+    async def _load_room_state(self) -> None:
+        """Restore the learned rates and the split blocks from the store."""
         if self._store is None:
             return
         data = await self._store.async_load() or {}
@@ -795,9 +817,12 @@ class HeatController:
                 continue
             state.rate = values.get("rate")
             state.ref_outdoor = values.get("ref_outdoor")
+            block_until = values.get("block_until")
+            if block_until:
+                state.block_until = dt_util.parse_datetime(block_until)
 
-    def _save_learned_rates(self) -> None:
-        """Persist the learned rates (delayed, storage may be absent)."""
+    def _save_room_state(self) -> None:
+        """Persist the learned rates and split blocks (delayed)."""
         if self._store is None:
             return
         self._store.async_delay_save(
@@ -807,6 +832,11 @@ class HeatController:
                         room_id: {
                             "rate": state.rate,
                             "ref_outdoor": state.ref_outdoor,
+                            "block_until": (
+                                state.block_until.isoformat()
+                                if state.block_until
+                                else None
+                            ),
                         }
                         for room_id, state in self.room_states.items()
                     }
@@ -930,10 +960,11 @@ class HeatController:
         state = self.room_states[room.id]
         now = dt_util.now()
 
-        if decision.window_blocked:
-            # Open (or just closed) window: everything off, like
-            # switching the heating off — power switches, climate modes
-            # and fans. Safety first, even over a manual override.
+        if decision.blocked:
+            # Open (or just closed) window, or active split block:
+            # everything off, like switching the heating off — power
+            # switches, climate modes and fans. Safety first, even over
+            # a manual override.
             for switch in room.switches:
                 await self._power_off(switch)
             for clim in room.climates:

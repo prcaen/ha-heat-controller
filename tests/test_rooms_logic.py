@@ -716,6 +716,128 @@ class TestWindowCutoff(unittest.TestCase):
         self.assertFalse(decision.want_splits)
 
 
+class TestSplitBlock(unittest.TestCase):
+    """The per-room button: a timed split block prohibits the room's
+    splits until it expires, like the window cutoff but time-based."""
+
+    def setUp(self):
+        self.rooms = [room("chambre", "Chambre parentale", "sensor.chambre", target=19.5,
+                           thermostat_room=True, switches=("sw1",), climates=("cl1",))]
+        self.settings = settings(min_cycle_minutes=5)
+
+    def compute(self, temp=18.0, splits_on=False, block_until=None,
+                now=NOW, last_change=None):
+        states = states_of(self.rooms, {"chambre": temp})
+        state = states["chambre"]
+        state.splits_on = splits_on
+        state.block_until = block_until
+        if last_change is not None:
+            state.last_change = last_change
+        house = compute_house(
+            self.settings, house_inputs(now=now), self.rooms, states
+        )
+        return house.room("chambre"), state
+
+    def test_active_block_stops_a_running_split_immediately(self):
+        # The split started a minute ago: the minimum run time would
+        # normally hold it on, the block stops it at once.
+        decision, _ = self.compute(temp=18.0, splits_on=True,
+                                   block_until=NOW + timedelta(minutes=30),
+                                   last_change=NOW - timedelta(minutes=1))
+        self.assertTrue(decision.time_blocked)
+        self.assertTrue(decision.blocked)
+        self.assertFalse(decision.window_blocked)
+        self.assertFalse(decision.splits_allowed)
+        self.assertFalse(decision.want_splits)
+
+    def test_active_block_blocks_the_start_below_target(self):
+        decision, _ = self.compute(temp=18.0, block_until=NOW + timedelta(minutes=59))
+        self.assertTrue(decision.blocked)
+        self.assertFalse(decision.want_splits)
+
+    def test_no_block_no_blocked(self):
+        decision, _ = self.compute(temp=18.0, splits_on=False)
+        self.assertFalse(decision.time_blocked)
+        self.assertFalse(decision.blocked)
+        self.assertTrue(decision.want_splits)
+
+    def test_expired_block_is_cleared_and_the_split_may_run(self):
+        decision, state = self.compute(temp=18.0, block_until=NOW - timedelta(minutes=1))
+        self.assertFalse(decision.time_blocked)
+        self.assertFalse(decision.blocked)
+        self.assertIsNone(state.block_until)  # cleared once expired
+        self.assertTrue(decision.want_splits)
+
+    def test_restart_after_expiry_still_respects_the_min_cycle(self):
+        states = states_of(self.rooms, {"chambre": 18.0})
+        state = states["chambre"]
+        state.block_until = NOW + timedelta(minutes=30)
+        house = compute_house(self.settings, house_inputs(now=NOW), self.rooms, states)
+        self.assertFalse(house.room("chambre").want_splits)
+        # The block expires 31 min later; the split was cut 1 min before:
+        # the minimum stop time still holds it off.
+        later = NOW + timedelta(minutes=31)
+        state.splits_on = False
+        state.last_change = later - timedelta(minutes=1)
+        house = compute_house(
+            self.settings, house_inputs(now=later), self.rooms, states
+        )
+        decision = house.room("chambre")
+        self.assertFalse(decision.blocked)
+        self.assertFalse(decision.want_splits)
+        # The minimum stop time passed: the split restarts.
+        state.last_change = later - timedelta(minutes=6)
+        house = compute_house(
+            self.settings, house_inputs(now=later), self.rooms, states
+        )
+        self.assertTrue(house.room("chambre").want_splits)
+
+    def test_block_blocks_the_pac_preheating(self):
+        rooms = [room("chambre", "Chambre parentale", "sensor.chambre", target=19.5,
+                      thermostat_room=True, switches=("sw1",), climates=("cl1",),
+                      preheat_with_splits=True)]
+        s = settings(min_cycle_minutes=5, initial_preheat_minutes=90)
+        states = states_of(rooms, {"chambre": 17.0})
+        states["chambre"].block_until = datetime(2026, 10, 21, 6, 15)
+        # 05:45, day at 07:00, 90 min pre-heating: the block is active.
+        inputs = house_inputs(now=datetime(2026, 10, 21, 5, 45))
+        house = compute_house(s, inputs, rooms, states)
+        decision = house.room("chambre")
+        self.assertTrue(decision.preheating)
+        self.assertTrue(decision.blocked)
+        self.assertFalse(decision.splits_allowed)
+        self.assertFalse(decision.want_splits)
+
+    def test_block_does_not_affect_boiler_trigger_rooms(self):
+        # Rooms without splits are not concerned: the block only stops
+        # the splits, the boiler may still be requested.
+        rooms = [room("cuisine", "Cuisine", "sensor.cuisine", target=19.5)]
+        states = states_of(rooms, {"cuisine": 17.0})
+        states["cuisine"].block_until = NOW + timedelta(minutes=30)
+        house = compute_house(self.settings, house_inputs(), rooms, states)
+        decision = house.room("cuisine")
+        self.assertTrue(decision.time_blocked)
+        self.assertTrue(decision.boiler_trigger_cold)
+        self.assertFalse(decision.want_splits)
+
+    def test_blocked_room_never_joins_the_compressor(self):
+        # c1 requests heat on the shared compressor, c2 is in the
+        # hysteresis band but its block is active: it does not join.
+        rooms = [
+            room("c1", "Chambre 1", "sensor.c1", target=19.0,
+                 switches=("sw1",), climates=("cl1",), compressor="pac"),
+            room("c2", "Chambre 2", "sensor.c2", target=19.0,
+                 switches=("sw2",), climates=("cl2",), compressor="pac"),
+        ]
+        states = states_of(rooms, {"c1": 18.0, "c2": 18.8})
+        states["c2"].block_until = NOW + timedelta(minutes=30)
+        house = compute_house(settings(), house_inputs(), rooms, states)
+        self.assertTrue(house.room("c1").want_splits)
+        self.assertFalse(house.room("c2").cooperative)
+        self.assertFalse(house.room("c2").want_splits)
+        self.assertTrue(house.room("c2").blocked)
+
+
 class TestLearning(unittest.TestCase):
     def setUp(self):
         self.rooms = [room("salon", "Salon", "sensor.salon", target=19.5,
