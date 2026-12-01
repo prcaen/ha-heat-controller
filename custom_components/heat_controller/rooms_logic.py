@@ -566,17 +566,29 @@ def compute_house(
         mode == MODE_DAY
         or (thermostat is not None and thermostat.id in pac_preheat_ids)
     )
+    # On a demand the setpoint must also sit above the thermostat
+    # room's current temperature, or its thermostat never calls for
+    # heat (the splits can hold it above the demand setpoint: they aim
+    # at target + offset).
+    demand_setpoint = settings.boiler_demand_setpoint
+    if demand:
+        thermo = next(
+            (d for d in decisions if thermostat is not None and d.room_id == thermostat.id),
+            None,
+        )
+        thermo_temp = thermo.temp if thermo is not None else None
+        if thermo_temp is None:
+            temps = [d.temp for d in decisions if d.temp is not None]
+            thermo_temp = max(temps) if temps else None
+        if thermo_temp is not None:
+            demand_setpoint = max(demand_setpoint, thermo_temp + settings.hysteresis)
     setpoint: Optional[float]
     if splits_first:
         # Mild day: the splits do the work; the boiler only steps in on
         # a demand from a trigger room (or a stalled split).
-        setpoint = (
-            settings.boiler_demand_setpoint if demand else settings.idle_setpoint
-        )
+        setpoint = demand_setpoint if demand else settings.idle_setpoint
     elif normal is not None:
-        setpoint = (
-            max(normal, settings.boiler_demand_setpoint) if demand else normal
-        )
+        setpoint = max(normal, demand_setpoint) if demand else normal
     else:
         setpoint = None
 
