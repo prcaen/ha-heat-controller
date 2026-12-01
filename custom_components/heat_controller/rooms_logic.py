@@ -6,7 +6,8 @@ configurations and the runtime room states, and return the decisions the
 controller applies (splits on/off per room, boiler thermostat setpoint,
 boiler demand). The controller owns the state and does the I/O.
 
-Strategy (mild day, outdoor >= threshold or unknown):
+Strategy (mild day, outdoor >= threshold; an unavailable outdoor
+sensor counts as cold, so the boiler is used):
 the splits regulate each room; the boiler thermostat stays at the idle
 (rest) setpoint and is only raised to the demand setpoint while a
 boiler-trigger room is below its target (or a split room stalls, handled
@@ -123,7 +124,7 @@ class HouseInputs:
     """Instantaneous house state used for the hybrid decision."""
 
     now: datetime
-    outdoor_temp: Optional[float]  # None = unknown -> splits still allowed
+    outdoor_temp: Optional[float]  # None = unknown -> splits not allowed, the boiler is used
     away_mode: bool
     forced_source: str = SOURCE_AUTO
     production: Optional[float] = None  # W produced right now
@@ -231,12 +232,16 @@ def house_mode(settings: Settings, inputs: HouseInputs) -> str:
 
 
 def outdoor_allows(settings: Settings, inputs: HouseInputs) -> bool:
-    """Manual override and outdoor threshold, mode independent."""
+    """Manual override and outdoor threshold, mode independent.
+
+    An unavailable outdoor sensor counts as cold: the splits are not
+    allowed and the boiler is used.
+    """
     if inputs.forced_source == SOURCE_BOILER:
         return False
     if inputs.forced_source == SOURCE_HEAT_PUMP:
         return True
-    return inputs.outdoor_temp is None or inputs.outdoor_temp >= settings.outdoor_threshold
+    return inputs.outdoor_temp is not None and inputs.outdoor_temp >= settings.outdoor_threshold
 
 
 def room_target(
