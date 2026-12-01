@@ -319,7 +319,6 @@
             "fan_preset": "Preset du ventilateur (cette pièce)",
             "preheat_with_splits": "Préchauffer avec la PAC (splits)",
             "window_sensors": "Capteurs d'ouverture de fenêtre",
-            "shutters": "Volets (covers)",
             "compressor": "Compresseur des splits (unité extérieure)"
           },
           "data_description": {
@@ -330,7 +329,6 @@
             "fan_preset": "Remplace le preset global du ventilateur pour cette pièce ; « Hériter » garde le réglage global.",
             "preheat_with_splits": "Pendant un préchauffage (avant la période jour ou le retour prévu), les splits de cette pièce chauffent via la PAC ; les autres pièces gardent le préchauffage par la chaudière.",
             "window_sensors": "Tant que l'un est ouvert, les splits de la pièce sont arrêtés (interrupteurs, climates et ventilateurs éteints) et redémarrent 1 minute après la fermeture de tous. Un capteur indisponible compte comme fermé.",
-            "shutters": "Tant que l'un d'eux est fermé, les splits de la pièce sont arrêtés (interrupteurs, climates et ventilateurs éteints) et peuvent redémarrer dès que tous sont ouverts (le temps minimum de marche/arrêt s'applique au redémarrage). Un volet indisponible compte comme ouvert.",
             "compressor": "Les pièces dont les splits partagent ce compresseur rejoignent un cycle en cours : pendant qu'une pièce chauffe, une autre pièce dans sa bande d'hystérésis est seulement maintenue (à sa température courante) et s'arrête avec elle."
           }
         },
@@ -348,7 +346,6 @@
             "fan_preset": "Preset du ventilateur (cette pièce)",
             "preheat_with_splits": "Préchauffer avec la PAC (splits)",
             "window_sensors": "Capteurs d'ouverture de fenêtre",
-            "shutters": "Volets (covers)",
             "compressor": "Compresseur des splits (unité extérieure)"
           },
           "data_description": {
@@ -359,7 +356,6 @@
             "fan_preset": "Remplace le preset global du ventilateur pour cette pièce ; « Hériter » garde le réglage global.",
             "preheat_with_splits": "Pendant un préchauffage (avant la période jour ou le retour prévu), les splits de cette pièce chauffent via la PAC ; les autres pièces gardent le préchauffage par la chaudière.",
             "window_sensors": "Tant que l'un est ouvert, les splits de la pièce sont arrêtés (interrupteurs, climates et ventilateurs éteints) et redémarrent 1 minute après la fermeture de tous. Un capteur indisponible compte comme fermé.",
-            "shutters": "Tant que l'un d'eux est fermé, les splits de la pièce sont arrêtés (interrupteurs, climates et ventilateurs éteints) et peuvent redémarrer dès que tous sont ouverts (le temps minimum de marche/arrêt s'applique au redémarrage). Un volet indisponible compte comme ouvert.",
             "compressor": "Les pièces dont les splits partagent ce compresseur rejoignent un cycle en cours : pendant qu'une pièce chauffe, une autre pièce dans sa bande d'hystérésis est seulement maintenue (à sa température courante) et s'arrête avec elle."
           }
         }
