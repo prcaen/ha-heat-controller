@@ -54,7 +54,6 @@ from .const import (
     CONF_ROOM_FOLLOW_ROOM,
     CONF_ROOM_NAME,
     CONF_ROOM_PREHEAT_WITH_SPLITS,
-    CONF_ROOM_SHUTTERS,
     CONF_ROOM_SWITCHES,
     CONF_ROOM_TARGET,
     CONF_ROOM_TEMP_SENSOR,
@@ -232,9 +231,6 @@ def _room_schema(
                 EntitySelectorConfig(
                     domain="binary_sensor", device_class="opening", multiple=True
                 )
-            ),
-            vol.Optional(CONF_ROOM_SHUTTERS): EntitySelector(
-                EntitySelectorConfig(domain="cover", multiple=True)
             ),
             vol.Optional(
                 CONF_ROOM_FAN_PRESET, default=ROOM_FAN_PRESET_INHERIT
