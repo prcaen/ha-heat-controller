@@ -253,6 +253,26 @@ class TestBoiler(unittest.TestCase):
         self.assertTrue(house.boiler_demand)
         self.assertEqual(house.boiler_setpoint, 21.0)  # max(normal, demand)
 
+    def test_demand_setpoint_stays_above_the_thermostat_room_temp(self):
+        """The splits aim at target + offset and can hold the thermostat
+        room above the demand setpoint: on a demand the boiler setpoint
+        is raised above the thermostat room's current temperature, or
+        its thermostat would never call for heat."""
+        states = states_of(self.rooms, {"salon": 21.4, "cuisine": 18.0, "bain": 19.5})
+        house = compute_house(settings(), house_inputs(), self.rooms, states)
+        self.assertTrue(house.boiler_demand)
+        self.assertGreater(house.boiler_setpoint, 21.4)
+        self.assertEqual(house.boiler_setpoint, 21.4 + 0.3)  # temp + hysteresis
+        # Cold outside: same floor, still above the normal setpoint.
+        house = compute_house(
+            settings(), house_inputs(outdoor_temp=0.0), self.rooms, states
+        )
+        self.assertEqual(house.boiler_setpoint, 21.4 + 0.3)
+        # Thermostat room colder than the demand setpoint: unchanged.
+        states["salon"].temp = 19.0
+        house = compute_house(settings(), house_inputs(), self.rooms, states)
+        self.assertEqual(house.boiler_setpoint, 21.0)
+
     def test_night_uses_the_night_setpoint(self):
         states = states_of(self.rooms, {"salon": 19.0, "cuisine": 19.0, "bain": 19.0})
         night = house_inputs(now=datetime(2026, 10, 21, 23, 0))
