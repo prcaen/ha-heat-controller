@@ -188,9 +188,7 @@ The hybrid regulation:
   target − hysteresis, stop at the target, setpoint = target +
   offset. The boiler rests at the idle setpoint and rises to the
   demand setpoint while a trigger room is below its target, until all
-  of them recover — raised above the thermostat room's current
-  temperature when needed (the splits can hold it above the demand
-  setpoint), or the boiler thermostat would never call for heat.
+  of them recover.
 - **Solar surplus**: on a production surplus (production −
   consumption above the threshold, or above the production threshold
   without a consumption sensor) the split rooms aim slightly above
@@ -199,8 +197,7 @@ The hybrid regulation:
 - **Cold day, night or absence** (an unavailable outdoor sensor counts
   as cold: the boiler is used): the splits are off and the boiler
   follows the thermostat room's effective target (raised to the
-  demand setpoint — itself above the thermostat room's current
-  temperature — while a room still asks for heat). The **pre-heating
+  demand setpoint while a room still asks for heat). The **pre-heating
   is done by the boiler by default** — before the day period or before
   a planned return, the splits never run unless the room opted in
   (**pre-heat with the heat pump**): its splits then pre-heat it via
