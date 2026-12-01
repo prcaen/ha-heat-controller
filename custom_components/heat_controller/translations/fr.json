@@ -150,6 +150,11 @@
         "name": "Demande chaudière"
       }
     },
+    "button": {
+      "block_split_1h": {
+        "name": "Bloquer les splits pendant 1 h ({room})"
+      }
+    },
     "sensor": {
       "target_setpoint": {
         "name": "Consigne cible"

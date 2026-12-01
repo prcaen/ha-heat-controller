@@ -82,6 +82,9 @@ class TestTranslations(unittest.TestCase):
         )
         self.assertEqual(set(self.strings["entity"]["datetime"]), {"away_until"})
         self.assertEqual(set(self.strings["entity"]["climate"]), {"thermostat"})
+        self.assertEqual(
+            set(self.strings["entity"]["button"]), {"block_split_1h"}
+        )
 
     def test_settings_split_covers_defaults(self):
         """All settings together cover every default."""

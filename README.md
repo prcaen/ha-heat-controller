@@ -84,6 +84,7 @@ drives a soft overheating of the split rooms.
 | `sensor.<room>_learned_heating_rate` | sensor | per room: learned heating speed (°C/h) |
 | `sensor.<room>_next_pre_heating` | sensor | per room: when the next pre-heating starts |
 | `select.<room>_fan_preset` | select | per room: split fan preset (`inherit` = the global setting) |
+| `button.<room>_block_split_1h` | button | per room with splits: press to prohibit the split heating for 1 h (the `blocked_until` attribute shows the end of the block) |
 
 Flags (active, away mode, forced source, absence end) persist across
 restarts; the source, demand and pre-heating states are recomputed at
@@ -152,7 +153,14 @@ fans all off, like switching the heating off — and a notification is
 sent when a running split is cut; the splits restart 1 minute after
 all the sensors are off again (the minimum run/stop time still applies
 on restart). An unavailable sensor counts as closed, and the boiler is
-never affected. At least one room is required;
+never affected. Each room with splits also has a **`button.<room>_block_split_1h`**
+button (add it to the room's dashboard card): one press prohibits the
+split heating of the room for **1 hour** — a running split is cut at
+once (switches, climate modes and fans off, like the window cutoff, with
+a notification), and the splits may run again once the hour has expired
+(the minimum run/stop time still applies on restart). The block survives
+restarts and is shown as the `split_blocked_until` attribute of
+`sensor.<room>_heat_source`. At least one room is required;
 the room flagged as thermostat
 room drives the boiler and the thermostat card (the first room if
 none is flagged).
@@ -164,9 +172,9 @@ rooms is one: while it already runs for a requesting room, another room
 of the same compressor whose temperature sits in the hysteresis band
 joins the cycle instead of starting its own right after — it is only
 **held** (its splits aim at its current temperature, not at the target)
-and it stops with the requesting room. A room with an open window, a
-manual override or no usable sensor never joins, and the minimum
-run/stop time still applies. This only happens while the splits are
+and it stops with the requesting room. A room with an open window, an
+active split block (the 1 h button), a manual override or no usable
+sensor never joins, and the minimum run/stop time still applies. This only happens while the splits are
 allowed (mild day, day period or PAC pre-heating).
 
 A room **without** splits can automatically request the boiler on mild

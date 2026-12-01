@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import custom_components.heat_controller as hc  # noqa: E402
 from custom_components.heat_controller import (  # noqa: E402
+    button as button_platform,
     climate as climate_platform,
     config_flow,
     controller,
@@ -208,6 +209,14 @@ async def run_pass():
     moment = datetime_platform.HeatAwayUntilEntity(entry, shared, mock_ctl)
     assert moment.native_value is None
     print("settings entities OK")
+
+    # Per-room split block button
+    btn = button_platform.HeatRoomBlockSplitButton(
+        entry, shared, ctrl, ctrl.rooms[0]
+    )
+    assert btn.available
+    assert btn.extra_state_attributes["blocked_until"] is None
+    print("button OK")
 
     thermo = climate_platform.HeatThermostat(entry, shared, mock_ctl)
     assert thermo.hvac_modes == [HVACMode.HEAT, HVACMode.OFF]

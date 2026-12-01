@@ -6,6 +6,7 @@ DOMAIN = "heat_controller"
 
 PLATFORMS = [
     "binary_sensor",
+    "button",
     "climate",
     "datetime",
     "number",
@@ -270,3 +271,4 @@ SERVICE_TIMEOUT_SECONDS = 15  # max delay of a service call
 HVAC_MODE_DELAY_SECONDS = 5  # delay after HVAC mode change
 SWITCH_WAIT_TIMEOUT_SECONDS = 20  # wait for a power switch to turn on
 WINDOW_RECLOSE_DELAY_MINUTES = 1  # splits restart delay after a window closes
+SPLIT_BLOCK_MINUTES = 60  # duration of the per-room "block the splits" button
