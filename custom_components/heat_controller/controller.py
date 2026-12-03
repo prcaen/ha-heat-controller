@@ -31,6 +31,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_ACCESSORY_FANS,
+    CONF_AWAY_PAC_MAX_HOURS,
     CONF_AWAY_SETPOINT,
     CONF_BOILER_CLIMATE,
     CONF_BOILER_DEMAND_SETPOINT,
@@ -205,6 +206,7 @@ def settings_from_config(config: Mapping[str, Any]) -> Settings:
         outdoor_threshold=number(CONF_OUTDOOR_THRESHOLD),
         night_setpoint=number(CONF_NIGHT_SETPOINT),
         away_setpoint=number(CONF_AWAY_SETPOINT),
+        away_pac_max_hours=number(CONF_AWAY_PAC_MAX_HOURS),
         idle_setpoint=number(CONF_IDLE_SETPOINT),
         frost_setpoint=number(CONF_FROST_SETPOINT),
         hysteresis=number(CONF_HYSTERESIS),
