@@ -13,9 +13,11 @@ the splits regulate each room; the boiler thermostat stays at the idle
 boiler-trigger room is below its target (or a split room stalls, handled
 by the caller). Cold outside, night or away: the splits are off and the
 boiler follows the thermostat room's target, raised to the demand
-setpoint while there is a demand. A room may opt in to pre-heat with
-its own splits (the PAC) during its pre-heating window; the other rooms
-keep the boiler pre-heating.
+setpoint while there is a demand. Exception: during a short absence
+(the planned return is closer than `away_pac_max_hours`), the splits
+may maintain the away setpoint instead of the boiler. A room may opt
+in to pre-heat with its own splits (the PAC) during its pre-heating
+window; the other rooms keep the boiler pre-heating.
 
 Compressor cooperation (multi-split): the splits of several rooms may
 share one outdoor unit (compressor sub-entry). While the compressor
@@ -332,6 +334,16 @@ def compute_house(
     """
     mode = house_mode(settings, inputs)
     outdoor_ok = outdoor_allows(settings, inputs)
+    # Heat pump during a short absence: the splits may maintain the away
+    # setpoint when the planned return is closer than the configured
+    # limit. No planned return means an open-ended (long) absence: the
+    # boiler keeps the house, as before.
+    away_pac_ok = (
+        mode == MODE_AWAY
+        and inputs.away_end is not None
+        and inputs.away_end - inputs.now
+        < timedelta(hours=settings.away_pac_max_hours)
+    )
 
     decisions: list[RoomDecision] = []
     for room in rooms:
@@ -403,7 +415,7 @@ def compute_house(
         # in: its splits (the PAC) then do the pre-heating of this room.
         room_allowed = (
             outdoor_ok
-            and effective_mode == MODE_DAY
+            and (effective_mode == MODE_DAY or away_pac_ok)
             and (not preheating or room.preheat_with_splits)
             and not blocked
         )
@@ -563,12 +575,15 @@ def compute_house(
         for d in decisions
         if d.preheating and d.splits_allowed and states[d.room_id].config.has_splits
     }
-    splits_allowed = outdoor_ok and (mode == MODE_DAY or bool(pac_preheat_ids))
+    splits_allowed = outdoor_ok and (
+        mode == MODE_DAY or bool(pac_preheat_ids) or away_pac_ok
+    )
     # During a pre-heating the boiler rests only when the thermostat room
     # itself pre-heats with the PAC; otherwise it does the pre-heating,
     # at the thermostat room's day target.
     splits_first = outdoor_ok and (
         mode == MODE_DAY
+        or away_pac_ok
         or (thermostat is not None and thermostat.id in pac_preheat_ids)
     )
     setpoint: Optional[float]

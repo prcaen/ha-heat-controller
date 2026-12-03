@@ -142,6 +142,64 @@ class TestSplitsAllowed(unittest.TestCase):
         )
 
 
+class TestAwayHeatPump(unittest.TestCase):
+    """Short absence (planned return < away_pac_max_hours): the splits
+    may maintain the away setpoint; otherwise the boiler does."""
+
+    def setUp(self):
+        self.rooms = [
+            room("s1", "Salon", "sensor.s1", target=19.5,
+                 thermostat_room=True, switches=("sw1",), climates=("cl1",)),
+        ]
+        self.states = states_of(self.rooms, {"s1": 11.0})
+
+    def test_short_absence_allows_the_pac(self):
+        inputs = house_inputs(away_mode=True, away_end=NOW + timedelta(hours=6))
+        house = compute_house(settings(idle_setpoint=10.0), inputs, self.rooms, self.states)
+        self.assertTrue(house.splits_allowed)
+        self.assertTrue(house.room("s1").splits_allowed)
+        self.assertTrue(house.room("s1").want_splits)  # 11.0 < 12.0 - 0.3
+        # The boiler rests at the idle setpoint, not at the away setpoint.
+        self.assertEqual(house.boiler_setpoint, 10.0)
+
+    def test_long_absence_keeps_the_boiler(self):
+        inputs = house_inputs(away_mode=True, away_end=NOW + timedelta(hours=20))
+        house = compute_house(settings(idle_setpoint=10.0), inputs, self.rooms, self.states)
+        self.assertFalse(house.splits_allowed)
+        self.assertFalse(house.room("s1").want_splits)
+        self.assertEqual(house.boiler_setpoint, 12.0)  # away setpoint
+
+    def test_open_ended_absence_keeps_the_boiler(self):
+        house = compute_house(
+            settings(), house_inputs(away_mode=True), self.rooms, self.states
+        )
+        self.assertFalse(house.splits_allowed)
+
+    def test_boundary_is_strict(self):
+        at_limit = house_inputs(away_mode=True, away_end=NOW + timedelta(hours=12))
+        self.assertFalse(
+            compute_house(settings(), at_limit, self.rooms, self.states).splits_allowed
+        )
+        just_under = house_inputs(away_mode=True, away_end=NOW + timedelta(hours=11, minutes=59))
+        self.assertTrue(
+            compute_house(settings(), just_under, self.rooms, self.states).splits_allowed
+        )
+
+    def test_cold_outside_blocks_the_pac_even_in_a_short_absence(self):
+        inputs = house_inputs(
+            away_mode=True, away_end=NOW + timedelta(hours=6), outdoor_temp=1.0
+        )
+        house = compute_house(settings(), inputs, self.rooms, self.states)
+        self.assertFalse(house.splits_allowed)
+
+    def test_zero_limit_disables_the_pac_in_away(self):
+        inputs = house_inputs(away_mode=True, away_end=NOW + timedelta(hours=6))
+        house = compute_house(
+            settings(away_pac_max_hours=0.0), inputs, self.rooms, self.states
+        )
+        self.assertFalse(house.splits_allowed)
+
+
 class TestRoomRegulation(unittest.TestCase):
     def setUp(self):
         self.rooms = [

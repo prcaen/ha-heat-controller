@@ -24,6 +24,7 @@
         "data": {
           "night_setpoint": "Night setpoint (°C)",
           "away_setpoint": "Away setpoint (°C)",
+          "away_pac_max_hours": "Away: heat pump max duration (h)",
           "idle_setpoint": "Idle setpoint (°C)",
           "frost_setpoint": "Frost protection setpoint (°C)",
           "hysteresis": "Hysteresis (°C)",
@@ -78,6 +79,7 @@
         "data": {
           "night_setpoint": "Night setpoint (°C)",
           "away_setpoint": "Away setpoint (°C)",
+          "away_pac_max_hours": "Away: heat pump max duration (h)",
           "idle_setpoint": "Idle setpoint (°C)",
           "frost_setpoint": "Frost protection setpoint (°C)",
           "hysteresis": "Hysteresis (°C)",
@@ -240,6 +242,9 @@
       },
       "away_setpoint": {
         "name": "Away setpoint"
+      },
+      "away_pac_max_hours": {
+        "name": "Away heat pump max (h)"
       },
       "idle_setpoint": {
         "name": "Idle setpoint"
