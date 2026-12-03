@@ -50,7 +50,9 @@ drives a soft overheating of the split rooms.
 - **Absence with a return date**: set the « Away until » `datetime` entity
   to turn away mode on until that date and time; the absence ends by
   itself, with pre-heating before your return (the daily return time
-  remains as a fallback when no date is set).
+  remains as a fallback when no date is set). During a **short absence**
+  (planned return closer than `away_pac_max_hours`, 12 h default) the
+  splits (the PAC) may maintain the away setpoint instead of the boiler.
 - **Thermostat card**: the `climate.heating_thermostat` entity shows the
   temperature of the thermostat room and the current target, ready for
   the standard thermostat card. During the day its +/− buttons change
@@ -121,7 +123,8 @@ Settings → Devices and services → **Add integration** →
    The splits themselves are configured per room (« Add room »).
 3. **Settings** : night/away/**idle**/**frost protection** setpoints,
    hysteresis, outdoor threshold, production threshold, the week/weekend
-   schedule (day period start/end) and the away return time,
+   schedule (day period start/end), the away return time and the max
+   absence duration with the heat pump (`away_pac_max_hours`),
    and the hybrid settings (split offset, boiler demand setpoint,
    surplus threshold and bonus, fallback delay, minimum run/stop time,
    pre-heating durations, manual override duration, fan preset and
@@ -198,7 +201,11 @@ The hybrid regulation:
 - **Cold day, night or absence** (an unavailable outdoor sensor counts
   as cold: the boiler is used): the splits are off and the boiler
   follows the thermostat room's effective target (raised to the
-  demand setpoint while a room still asks for heat). The **pre-heating
+  demand setpoint while a room still asks for heat). Exception: in away
+  mode with a planned return closer than `away_pac_max_hours` (12 h
+  default), the splits are allowed (the outdoor threshold still
+  applies) and maintain the away setpoint while the boiler rests at
+  the idle setpoint. The **pre-heating
   is done by the boiler by default** — before the day period or before
   a planned return, the splits never run unless the room opted in
   (**pre-heat with the heat pump**): its splits then pre-heat it via

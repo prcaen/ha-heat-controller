@@ -50,6 +50,7 @@ CONF_ROOM_COMPRESSOR = "compressor"
 CONF_OUTDOOR_THRESHOLD = "outdoor_threshold"
 CONF_NIGHT_SETPOINT = "night_setpoint"
 CONF_AWAY_SETPOINT = "away_setpoint"
+CONF_AWAY_PAC_MAX_HOURS = "away_pac_max_hours"
 CONF_IDLE_SETPOINT = "idle_setpoint"
 CONF_FROST_SETPOINT = "frost_setpoint"
 CONF_HYSTERESIS = "hysteresis"
@@ -91,6 +92,7 @@ CONF_NOTIFICATIONS_ENABLED = "notifications_enabled"
 DEFAULT_OUTDOOR_THRESHOLD = 3.0
 DEFAULT_NIGHT_SETPOINT = 16.0
 DEFAULT_AWAY_SETPOINT = 12.0
+DEFAULT_AWAY_PAC_MAX_HOURS = 12.0
 DEFAULT_IDLE_SETPOINT = 12.0
 DEFAULT_FROST_SETPOINT = 7.0
 DEFAULT_HYSTERESIS = 0.3
@@ -135,6 +137,7 @@ CONNECTION_KEYS = (
 SETTING_DEFAULTS = {
     CONF_NIGHT_SETPOINT: DEFAULT_NIGHT_SETPOINT,
     CONF_AWAY_SETPOINT: DEFAULT_AWAY_SETPOINT,
+    CONF_AWAY_PAC_MAX_HOURS: DEFAULT_AWAY_PAC_MAX_HOURS,
     CONF_IDLE_SETPOINT: DEFAULT_IDLE_SETPOINT,
     CONF_FROST_SETPOINT: DEFAULT_FROST_SETPOINT,
     CONF_OUTDOOR_THRESHOLD: DEFAULT_OUTDOOR_THRESHOLD,
@@ -175,6 +178,10 @@ SETTING_NUMBERS: dict[str, dict[str, Any]] = {
     CONF_AWAY_SETPOINT: {
         "min": 5.0, "max": 30.0, "step": 0.5, "unit": "°C",
         "device_class": "temperature",
+    },
+    CONF_AWAY_PAC_MAX_HOURS: {
+        "min": 0.0, "max": 72.0, "step": 1.0, "unit": "h",
+        "device_class": "duration",
     },
     CONF_IDLE_SETPOINT: {
         "min": 5.0, "max": 30.0, "step": 0.5, "unit": "°C",

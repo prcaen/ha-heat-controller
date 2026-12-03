@@ -24,6 +24,7 @@
         "data": {
           "night_setpoint": "Consigne nuit (°C)",
           "away_setpoint": "Consigne absence (°C)",
+          "away_pac_max_hours": "Absence : durée max PAC (h)",
           "idle_setpoint": "Consigne hors besoin (°C)",
           "frost_setpoint": "Consigne hors gel (°C)",
           "hysteresis": "Hystérésis (°C)",
@@ -78,6 +79,7 @@
         "data": {
           "night_setpoint": "Consigne nuit (°C)",
           "away_setpoint": "Consigne absence (°C)",
+          "away_pac_max_hours": "Absence : durée max PAC (h)",
           "idle_setpoint": "Consigne hors besoin (°C)",
           "frost_setpoint": "Consigne hors gel (°C)",
           "hysteresis": "Hystérésis (°C)",
@@ -240,6 +242,9 @@
       },
       "away_setpoint": {
         "name": "Consigne absence"
+      },
+      "away_pac_max_hours": {
+        "name": "Durée max PAC (absence)"
       },
       "idle_setpoint": {
         "name": "Consigne hors besoin"

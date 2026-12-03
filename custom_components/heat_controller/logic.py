@@ -93,6 +93,7 @@ class Settings:
     outdoor_threshold: float = 3.0
     night_setpoint: float = 16.0
     away_setpoint: float = 12.0
+    away_pac_max_hours: float = 12.0
     idle_setpoint: float = 12.0
     frost_setpoint: float = 7.0
     hysteresis: float = 0.3
