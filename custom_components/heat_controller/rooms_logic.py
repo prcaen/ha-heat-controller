@@ -14,9 +14,10 @@ boiler-trigger room is below its target (or a split room stalls, handled
 by the caller). Cold outside, night or away: the splits are off and the
 boiler follows the thermostat room's target, raised to the demand
 setpoint while there is a demand. Exception: during a short absence
-(the planned return is closer than `away_pac_max_hours`), the splits
-may maintain the away setpoint instead of the boiler. A room may opt
-in to pre-heat with its own splits (the PAC) during its pre-heating
+(the planned return is closer than `away_pac_max_hours`, and outside
+the pre-heating window before the return), the splits may maintain
+the away setpoint instead of the boiler. A room may opt in to
+pre-heat with its own splits (the PAC) during its pre-heating
 window; the other rooms keep the boiler pre-heating.
 
 Compressor cooperation (multi-split): the splits of several rooms may
@@ -337,10 +338,21 @@ def compute_house(
     # Heat pump during a short absence: the splits may maintain the away
     # setpoint when the planned return is closer than the configured
     # limit. No planned return means an open-ended (long) absence: the
-    # boiler keeps the house, as before.
+    # boiler keeps the house, as before. The allowance is suspended
+    # during the pre-heating window before the return (bounded by the
+    # maximum pre-heating duration): there the boiler does the
+    # pre-heating, as before.
+    away_preheating = (
+        mode == MODE_AWAY
+        and inputs.away_end is not None
+        and inputs.away_end - timedelta(minutes=settings.max_preheat_minutes)
+        <= inputs.now
+        < inputs.away_end
+    )
     away_pac_ok = (
         mode == MODE_AWAY
         and inputs.away_end is not None
+        and not away_preheating
         and inputs.away_end - inputs.now
         < timedelta(hours=settings.away_pac_max_hours)
     )

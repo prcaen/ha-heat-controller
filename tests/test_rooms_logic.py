@@ -199,6 +199,22 @@ class TestAwayHeatPump(unittest.TestCase):
         )
         self.assertFalse(house.splits_allowed)
 
+    def test_preheat_window_before_the_return_suspends_the_pac(self):
+        """A short absence whose return is inside the pre-heating window
+        (max_preheat_minutes before the return) keeps the boiler doing
+        the pre-heating: the splits stay off."""
+        inputs = house_inputs(away_mode=True, away_end=NOW + timedelta(minutes=30))
+        house = compute_house(settings(idle_setpoint=10.0), inputs, self.rooms, self.states)
+        self.assertFalse(house.splits_allowed)
+        self.assertFalse(house.room("s1").splits_allowed)
+        # Outside the window (earlier in the same short absence) the PAC
+        # maintains the away setpoint.
+        earlier = house_inputs(
+            away_mode=True, away_end=NOW + timedelta(hours=6)
+        )
+        house = compute_house(settings(idle_setpoint=10.0), earlier, self.rooms, self.states)
+        self.assertTrue(house.splits_allowed)
+
 
 class TestRoomRegulation(unittest.TestCase):
     def setUp(self):
