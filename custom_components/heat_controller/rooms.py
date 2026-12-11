@@ -28,6 +28,7 @@ from .const import (
     CONF_ROOM_PREHEAT_WITH_SPLITS,
     CONF_ROOM_SWITCHES,
     CONF_ROOM_TARGET,
+    CONF_ROOM_TARGET_COOL,
     CONF_ROOM_TEMP_SENSOR,
     CONF_ROOM_THERMOSTAT_ROOM,
     CONF_ROOM_WINDOW_SENSORS,
@@ -46,6 +47,7 @@ class RoomConfig:
     name: str
     sensor: str
     target: Optional[float] = None
+    cool_target: Optional[float] = None  # cooling target; None = global cool_setpoint
     follow_room: Optional[str] = None
     thermostat_room: bool = False
     switches: tuple[str, ...] = field(default_factory=tuple)
@@ -120,6 +122,7 @@ def room_from_subentry(
         name=str(data.get(CONF_ROOM_NAME) or getattr(subentry, "title", "") or ""),
         sensor=sensor,
         target=_target(data.get(CONF_ROOM_TARGET)),
+        cool_target=_target(data.get(CONF_ROOM_TARGET_COOL)),
         follow_room=(str(data[CONF_ROOM_FOLLOW_ROOM]) if data.get(CONF_ROOM_FOLLOW_ROOM) else None),
         thermostat_room=bool(data.get(CONF_ROOM_THERMOSTAT_ROOM, False)),
         switches=_entities(data.get(CONF_ROOM_SWITCHES)),
@@ -158,6 +161,7 @@ def rooms_signature(rooms: list[RoomConfig]) -> tuple:
             room.name,
             room.sensor,
             room.target,
+            room.cool_target,
             room.follow_room,
             room.boiler_trigger,
             room.thermostat_room,

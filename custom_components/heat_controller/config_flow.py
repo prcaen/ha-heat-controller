@@ -56,6 +56,7 @@ from .const import (
     CONF_ROOM_PREHEAT_WITH_SPLITS,
     CONF_ROOM_SWITCHES,
     CONF_ROOM_TARGET,
+    CONF_ROOM_TARGET_COOL,
     CONF_ROOM_TEMP_SENSOR,
     CONF_ROOM_THERMOSTAT_ROOM,
     CONF_ROOM_WINDOW_SENSORS,
@@ -204,6 +205,9 @@ def _room_schema(
         vol.Optional(CONF_ROOM_TARGET): NumberSelector(
             NumberSelectorConfig(min=5.0, max=30.0, step=0.5, unit_of_measurement="°C")
         ),
+        vol.Optional(CONF_ROOM_TARGET_COOL): NumberSelector(
+            NumberSelectorConfig(min=16.0, max=30.0, step=0.5, unit_of_measurement="°C")
+        ),
     }
     if follow_options:
         fields[vol.Optional(CONF_ROOM_FOLLOW_ROOM)] = SelectSelector(
@@ -341,7 +345,7 @@ class HeatControllerConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_settings(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             self._data.update(user_input)
-            return self.async_create_entry(title="Heating", data=self._data)
+            return self.async_create_entry(title="Climate", data=self._data)
         return self.async_show_form(
             step_id="settings",
             data_schema=_settings_schema(self._data),

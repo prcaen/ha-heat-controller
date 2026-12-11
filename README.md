@@ -1,11 +1,12 @@
-# Heat Controller for Home Assistant
+# Climate Controller for Home Assistant
 
-Custom integration for a **hybrid multi-room heating**: the heat pump
-splits regulate each room on mild days, the boiler rests and answers the
-demands of the rooms it is the only one to heat, and cold days, nights
-and absences switch to the boiler following the thermostat room's target.
-The solar surplus (production − consumption, Solenso power sensors)
-drives a soft overheating of the split rooms.
+Custom integration for a **hybrid multi-room heating and cooling**: the heat
+pump splits regulate each room on mild days, the boiler rests and answers
+the demands of the rooms it is the only one to heat, and cold days,
+nights and absences switch to the boiler following the thermostat room's
+target. In summer (outdoor at or above the cooling threshold), the splits
+cool the rooms instead. The solar surplus (production − consumption,
+Solenso power sensors) drives a soft overheating of the split rooms.
 
 ## What the integration does
 
@@ -60,7 +61,7 @@ drives a soft overheating of the split rooms.
   night and in away mode they change the night/away setpoints. Its
   on/off button mirrors the heating control switch.
 
-## Created entities ( « Heating » device)
+## Created entities ( « Climate » device)
 
 | Entity | Type | YAML equivalent |
 |---|---|---|
@@ -79,7 +80,8 @@ drives a soft overheating of the split rooms.
 | `number.heating_*` (16 entities) | number | the numeric settings |
 | `time.heating_*` (5 entities) | time | week/weekend day period start/end, away return time |
 | `select.heating_split_fan_preset` | select | split fan preset (global) |
-| `switch.heating_split_fan_oscillating` | switch | split fan oscillation |
+| `number.heating_outdoor_cool_threshold` | number | outdoor threshold above which the splits cool (summer) |
+| `number.heating_cool_setpoint` | number | global cooling setpoint (fallback of the rooms' cool targets) |
 | `sensor.heating_mode` | sensor | `day` / `night` / `away`, with the solar surplus, the boiler setpoint and the splits state as attributes |
 | `binary_sensor.heating_boiler_demand` | binary_sensor | a trigger room (or a stalled split) is asking the boiler |
 | `sensor.<room>_heat_source` | sensor | per room: `idle` / `splits` / `boiler`, with the room's target, pre-heating and override state |
@@ -127,8 +129,12 @@ Settings → Devices and services → **Add integration** →
    absence duration with the heat pump (`away_pac_max_hours`),
    and the hybrid settings (split offset, boiler demand setpoint,
    surplus threshold and bonus, fallback delay, minimum run/stop time,
-   pre-heating durations, manual override duration, fan preset and
-   oscillation, optional weather entity and notification service).
+   pre-heating durations, manual override duration, fan preset,
+   cooling-season outdoor threshold and cooling setpoint, optional weather
+   entity and notification service). Each room may also set its own
+   cooling target (« Cooling target » in the room form; empty = the
+   global cooling setpoint, or the followed room's one). The swing
+   direction (up/down) of the splits is configured by hand on the splits.
 
 All is then modifiable via **Configure** on the entry, or directly from a
 dashboard through the `number`/`time`/`select`/`switch` entities; settings

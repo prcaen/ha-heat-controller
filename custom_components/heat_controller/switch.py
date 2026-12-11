@@ -100,7 +100,7 @@ class HeatAwayModeSwitch(_HeatSwitch):
 
 
 class HeatSettingSwitch(HeatSettingEntity, SwitchEntity):
-    """A boolean setting (e.g. the split fan oscillation), applied live."""
+    """A boolean setting (e.g. notifications), applied live."""
 
     _attr_icon = "mdi:fan"
 

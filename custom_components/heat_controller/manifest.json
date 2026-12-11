@@ -1,6 +1,6 @@
 {
   "domain": "heat_controller",
-  "name": "Heat Controller",
+  "name": "Climate Controller",
   "codeowners": ["@pierrick"],
   "config_flow": true,
   "documentation": "https://github.com/pierrick/ha-heat-controller",

@@ -33,7 +33,7 @@ class HeatControllerEntity:
         self._key = key
         self._entry = entry
         self._entry_id = entry.entry_id
-        self._device_name = entry.title or "Heat Controller"
+        self._device_name = entry.title or "Climate Controller"
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._unsubscribe: list = []
 
@@ -43,7 +43,7 @@ class HeatControllerEntity:
             identifiers={(DOMAIN, self._entry_id)},
             name=self._device_name,
             manufacturer="pierrick",
-            model="Heat Controller",
+            model="Climate Controller",
             sw_version=_VERSION,
         )
 

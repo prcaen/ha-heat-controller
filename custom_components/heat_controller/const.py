@@ -35,6 +35,7 @@ SUBENTRY_ROOM = "room"
 CONF_ROOM_NAME = "name"
 CONF_ROOM_TEMP_SENSOR = "temperature_sensor"
 CONF_ROOM_TARGET = "target"
+CONF_ROOM_TARGET_COOL = "cool_target"
 CONF_ROOM_FOLLOW_ROOM = "follow_room"
 CONF_ROOM_THERMOSTAT_ROOM = "thermostat_room"
 CONF_ROOM_SWITCHES = "switches"
@@ -48,6 +49,8 @@ CONF_ROOM_COMPRESSOR = "compressor"
 # --- Settings ----------------------------------------------------------------
 
 CONF_OUTDOOR_THRESHOLD = "outdoor_threshold"
+CONF_OUTDOOR_COOL_THRESHOLD = "outdoor_cool_threshold"
+CONF_COOL_SETPOINT = "cool_setpoint"
 CONF_NIGHT_SETPOINT = "night_setpoint"
 CONF_AWAY_SETPOINT = "away_setpoint"
 CONF_AWAY_PAC_MAX_HOURS = "away_pac_max_hours"
@@ -76,7 +79,6 @@ CONF_RETURN_TIME = "return_time"
 CONF_SPLIT_OFFSET = "split_offset"
 CONF_BOILER_DEMAND_SETPOINT = "boiler_demand_setpoint"
 CONF_SPLIT_FAN_PRESET = "split_fan_preset"
-CONF_SPLIT_FAN_OSCILLATING = "split_fan_oscillating"
 CONF_SOLAR_BONUS = "solar_bonus"
 CONF_SURPLUS_THRESHOLD = "surplus_threshold"
 CONF_FALLBACK_MINUTES = "fallback_minutes"
@@ -90,6 +92,8 @@ CONF_NOTIFY_TARGET = "notify_target"
 CONF_NOTIFICATIONS_ENABLED = "notifications_enabled"
 
 DEFAULT_OUTDOOR_THRESHOLD = 3.0
+DEFAULT_OUTDOOR_COOL_THRESHOLD = 26.0
+DEFAULT_COOL_SETPOINT = 26.0
 DEFAULT_NIGHT_SETPOINT = 16.0
 DEFAULT_AWAY_SETPOINT = 12.0
 DEFAULT_AWAY_PAC_MAX_HOURS = 12.0
@@ -104,7 +108,6 @@ DEFAULT_RETURN_TIME = "18:00:00"
 DEFAULT_SPLIT_OFFSET = 2.0
 DEFAULT_BOILER_DEMAND_SETPOINT = 21.0
 DEFAULT_SPLIT_FAN_PRESET = "auto"
-DEFAULT_SPLIT_FAN_OSCILLATING = True
 DEFAULT_SOLAR_BONUS = 0.5
 DEFAULT_SURPLUS_THRESHOLD = 500.0
 DEFAULT_FALLBACK_MINUTES = 120
@@ -141,6 +144,8 @@ SETTING_DEFAULTS = {
     CONF_IDLE_SETPOINT: DEFAULT_IDLE_SETPOINT,
     CONF_FROST_SETPOINT: DEFAULT_FROST_SETPOINT,
     CONF_OUTDOOR_THRESHOLD: DEFAULT_OUTDOOR_THRESHOLD,
+    CONF_OUTDOOR_COOL_THRESHOLD: DEFAULT_OUTDOOR_COOL_THRESHOLD,
+    CONF_COOL_SETPOINT: DEFAULT_COOL_SETPOINT,
     CONF_HYSTERESIS: DEFAULT_HYSTERESIS,
     CONF_PRODUCTION_THRESHOLD: DEFAULT_PRODUCTION_THRESHOLD,
     CONF_DAY_START_WEEK: DEFAULT_DAY_START,
@@ -151,7 +156,6 @@ SETTING_DEFAULTS = {
     CONF_SPLIT_OFFSET: DEFAULT_SPLIT_OFFSET,
     CONF_BOILER_DEMAND_SETPOINT: DEFAULT_BOILER_DEMAND_SETPOINT,
     CONF_SPLIT_FAN_PRESET: DEFAULT_SPLIT_FAN_PRESET,
-    CONF_SPLIT_FAN_OSCILLATING: DEFAULT_SPLIT_FAN_OSCILLATING,
     CONF_SOLAR_BONUS: DEFAULT_SOLAR_BONUS,
     CONF_SURPLUS_THRESHOLD: DEFAULT_SURPLUS_THRESHOLD,
     CONF_FALLBACK_MINUTES: DEFAULT_FALLBACK_MINUTES,
@@ -193,6 +197,14 @@ SETTING_NUMBERS: dict[str, dict[str, Any]] = {
     },
     CONF_OUTDOOR_THRESHOLD: {
         "min": -5.0, "max": 10.0, "step": 0.5, "unit": "°C",
+        "device_class": "temperature",
+    },
+    CONF_OUTDOOR_COOL_THRESHOLD: {
+        "min": 15.0, "max": 40.0, "step": 0.5, "unit": "°C",
+        "device_class": "temperature",
+    },
+    CONF_COOL_SETPOINT: {
+        "min": 16.0, "max": 30.0, "step": 0.5, "unit": "°C",
         "device_class": "temperature",
     },
     CONF_HYSTERESIS: {"min": 0.0, "max": 5.0, "step": 0.1, "unit": "°C"},
@@ -256,7 +268,6 @@ SETTING_SELECTS: dict[str, dict[str, Any]] = {
 
 # Boolean settings exposed as `switch` entities.
 SETTING_BOOLEANS: dict[str, dict[str, Any]] = {
-    CONF_SPLIT_FAN_OSCILLATING: {},
     CONF_NOTIFICATIONS_ENABLED: {},
 }
 

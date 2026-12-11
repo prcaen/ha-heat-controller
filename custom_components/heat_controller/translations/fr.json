@@ -1,5 +1,5 @@
 {
-  "title": "Régulateur de chauffage",
+  "title": "Régulation thermique",
   "config": {
     "step": {
       "user": {
@@ -29,6 +29,8 @@
           "frost_setpoint": "Consigne hors gel (°C)",
           "hysteresis": "Hystérésis (°C)",
           "outdoor_threshold": "Seuil extérieur de bascule PAC/chaudière (°C)",
+          "outdoor_cool_threshold": "Seuil extérieur de saison clim (°C)",
+          "cool_setpoint": "Consigne de climatisation (°C)",
           "production_threshold": "Seuil de production solaire (W)",
           "day_start_week": "Début de la période jour (semaine)",
           "day_end_week": "Fin de la période jour (semaine)",
@@ -38,7 +40,6 @@
           "split_offset": "Décalage de consigne des splits (°C)",
           "boiler_demand_setpoint": "Consigne de demande chaudière (°C)",
           "split_fan_preset": "Preset du ventilateur des splits",
-          "split_fan_oscillating": "Oscillation du ventilateur des splits",
           "solar_bonus": "Bonus surplus solaire (°C)",
           "surplus_threshold": "Seuil de surplus solaire (W)",
           "fallback_minutes": "Délai avant que la chaudière prenne le relais d'un split bloqué (min)",
@@ -84,6 +85,8 @@
           "frost_setpoint": "Consigne hors gel (°C)",
           "hysteresis": "Hystérésis (°C)",
           "outdoor_threshold": "Seuil extérieur de bascule PAC/chaudière (°C)",
+          "outdoor_cool_threshold": "Seuil extérieur de saison clim (°C)",
+          "cool_setpoint": "Consigne de climatisation (°C)",
           "production_threshold": "Seuil de production solaire (W)",
           "day_start_week": "Début de la période jour (semaine)",
           "day_end_week": "Fin de la période jour (semaine)",
@@ -93,7 +96,6 @@
           "split_offset": "Décalage de consigne des splits (°C)",
           "boiler_demand_setpoint": "Consigne de demande chaudière (°C)",
           "split_fan_preset": "Preset du ventilateur des splits",
-          "split_fan_oscillating": "Oscillation du ventilateur des splits",
           "solar_bonus": "Bonus surplus solaire (°C)",
           "surplus_threshold": "Seuil de surplus solaire (W)",
           "fallback_minutes": "Délai avant que la chaudière prenne le relais d'un split bloqué (min)",
@@ -125,9 +127,6 @@
           "on": "Absent",
           "off": "Présent"
         }
-      },
-      "split_fan_oscillating": {
-        "name": "Oscillation du ventilateur des splits"
       },
       "notifications_enabled": {
         "name": "Notifications"
@@ -198,6 +197,7 @@
         "state": {
           "idle": "Inactif",
           "heating": "Chauffage",
+          "cooling": "Climatisation",
           "preheating": "Pré-chauffage"
         }
       }
@@ -254,6 +254,12 @@
       },
       "outdoor_threshold": {
         "name": "Seuil de bascule PAC/chaudière"
+      },
+      "outdoor_cool_threshold": {
+        "name": "Seuil extérieur de saison clim"
+      },
+      "cool_setpoint": {
+        "name": "Consigne de climatisation"
       },
       "hysteresis": {
         "name": "Hystérésis"
@@ -321,6 +327,7 @@
             "name": "Nom de la pièce",
             "temperature_sensor": "Capteur de température de la pièce",
             "target": "Consigne jour (°C)",
+            "cool_target": "Consigne clim de la pièce (°C)",
             "follow_room": "Ou : même consigne qu'une autre pièce",
             "thermostat_room": "Le thermostat de la chaudière est dans cette pièce",
             "switches": "Interrupteurs d'alimentation des splits",
@@ -333,9 +340,10 @@
           },
           "data_description": {
             "target": "Laisser vide si la pièce suit une autre pièce.",
+            "cool_target": "Laissez vide pour utiliser la consigne clim globale (ou celle de la pièce suivie).",
             "switches": "Utilisés pour allumer les splits (en premier) et les éteindre.",
             "climates": "Utilisés pour le mode et la température, jamais pour éteindre.",
-            "fans": "Utilisés pour le preset et l'oscillation.",
+            "fans": "Utilisés pour le preset du ventilateur.",
             "fan_preset": "Remplace le preset global du ventilateur pour cette pièce ; « Hériter » garde le réglage global.",
             "preheat_with_splits": "Pendant un préchauffage (avant la période jour ou le retour prévu), les splits de cette pièce chauffent via la PAC ; les autres pièces gardent le préchauffage par la chaudière.",
             "window_sensors": "Tant que l'un est ouvert, les splits de la pièce sont arrêtés (interrupteurs, climates et ventilateurs éteints) et redémarrent 1 minute après la fermeture de tous. Un capteur indisponible compte comme fermé.",
@@ -348,6 +356,7 @@
             "name": "Nom de la pièce",
             "temperature_sensor": "Capteur de température de la pièce",
             "target": "Consigne jour (°C)",
+            "cool_target": "Consigne clim de la pièce (°C)",
             "follow_room": "Ou : même consigne qu'une autre pièce",
             "thermostat_room": "Le thermostat de la chaudière est dans cette pièce",
             "switches": "Interrupteurs d'alimentation des splits",
@@ -360,9 +369,10 @@
           },
           "data_description": {
             "target": "Laisser vide si la pièce suit une autre pièce.",
+            "cool_target": "Laissez vide pour utiliser la consigne clim globale (ou celle de la pièce suivie).",
             "switches": "Utilisés pour allumer les splits (en premier) et les éteindre.",
             "climates": "Utilisés pour le mode et la température, jamais pour éteindre.",
-            "fans": "Utilisés pour le preset et l'oscillation.",
+            "fans": "Utilisés pour le preset du ventilateur.",
             "fan_preset": "Remplace le preset global du ventilateur pour cette pièce ; « Hériter » garde le réglage global.",
             "preheat_with_splits": "Pendant un préchauffage (avant la période jour ou le retour prévu), les splits de cette pièce chauffent via la PAC ; les autres pièces gardent le préchauffage par la chaudière.",
             "window_sensors": "Tant que l'un est ouvert, les splits de la pièce sont arrêtés (interrupteurs, climates et ventilateurs éteints) et redémarrent 1 minute après la fermeture de tous. Un capteur indisponible compte comme fermé.",

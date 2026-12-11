@@ -150,6 +150,7 @@ class HeatModeSensor(HeatControllerEntity, SensorEntity):
         )
         return {
             "splits_allowed": house.splits_allowed,
+            "cool_season": house.cool_season,
             "boiler_demand": house.boiler_demand,
             "boiler_setpoint": house.boiler_setpoint,
             "thermostat_room_target": house.thermostat_room_target,
@@ -258,7 +259,7 @@ class HeatHeatingStateSensor(HeatControllerEntity, SensorEntity):
     """General heating state: pre-heating, heating or idle."""
 
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["idle", "heating", "preheating"]
+    _attr_options = ["idle", "heating", "cooling", "preheating"]
     _attr_translation_key = "heating_state"
     _attr_icon = "mdi:radiator"
 
@@ -276,6 +277,8 @@ class HeatHeatingStateSensor(HeatControllerEntity, SensorEntity):
             return None
         if decision.preheating:
             return "preheating"
+        if decision.cooling_needed:
+            return "cooling"
         if decision.heating_needed:
             return "heating"
         return "idle"
