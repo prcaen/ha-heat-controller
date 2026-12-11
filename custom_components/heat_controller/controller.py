@@ -1,9 +1,11 @@
-"""Heat Controller: reads state, decides, applies.
+"""Climate Controller: reads state, decides, applies.
 
 Multi-room hybrid regulation: the splits heat the rooms on mild days,
 the boiler rests at the idle setpoint and answers the demands of the
 trigger rooms; cold days, nights and absences switch to the boiler
-following the thermostat room's target.
+following the thermostat room's target. In the cooling season (hot
+outside, latched on the outdoor temperature) the splits cool the rooms
+and the boiler rests all summer.
 
 One pass per minute and on every watched sensor change: the decisions
 are idempotent and protected by hysteresis.
@@ -36,6 +38,7 @@ from .const import (
     CONF_BOILER_CLIMATE,
     CONF_BOILER_DEMAND_SETPOINT,
     CONF_CONSUMPTION_SENSOR,
+    CONF_COOL_SETPOINT,
     CONF_DAY_END_WEEK,
     CONF_DAY_END_WEEKEND,
     CONF_DAY_START,
@@ -48,12 +51,12 @@ from .const import (
     CONF_NIGHT_SETPOINT,
     CONF_NIGHT_START,
     CONF_OUTDOOR_TEMP_SENSOR,
+    CONF_OUTDOOR_COOL_THRESHOLD,
     CONF_OUTDOOR_THRESHOLD,
     CONF_PRODUCTION_SENSOR,
     CONF_PRODUCTION_THRESHOLD,
     CONF_RETURN_TIME,
     CONF_SOLAR_BONUS,
-    CONF_SPLIT_FAN_OSCILLATING,
     CONF_SPLIT_FAN_PRESET,
     CONF_SPLIT_OFFSET,
     CONF_SURPLUS_THRESHOLD,
@@ -96,6 +99,7 @@ from .rooms_logic import (
     compute_house,
     detect_manual,
     detect_manual_climate,
+    next_cool_mode,
     next_solar_bonus,
     resolve_target,
     set_manual_override,
@@ -108,6 +112,7 @@ from .state import HeatState
 _LOGGER = logging.getLogger(__name__)
 
 HVAC_HEAT = "heat"
+HVAC_COOL = "cool"
 HVAC_OFF = "off"
 
 STORAGE_VERSION = 1  # learned heating rates
@@ -133,6 +138,9 @@ NOTIFICATIONS: dict[str, dict[str, str]] = {
         "heating_start": "Heating started in {rooms} — source: {source}, "
         "target {target} °C (outdoor {outdoor} °C).",
         "heating_stop": "Heating stopped in {rooms}.",
+        "cooling_start": "Cooling started in {rooms} — target {target} °C "
+        "(outdoor {outdoor} °C).",
+        "cooling_stop": "Cooling stopped in {rooms}.",
         "source_heat_pump": "heat pump (splits)",
         "source_boiler": "boiler",
     },
@@ -154,6 +162,9 @@ NOTIFICATIONS: dict[str, dict[str, str]] = {
         "heating_start": "Chauffage enclenché dans {rooms} — source : {source}, "
         "consigne {target} °C (extérieur {outdoor} °C).",
         "heating_stop": "Chauffage arrêté dans {rooms}.",
+        "cooling_start": "Climatisation enclenchée dans {rooms} — consigne "
+        "{target} °C (extérieur {outdoor} °C).",
+        "cooling_stop": "Climatisation arrêtée dans {rooms}.",
         "source_heat_pump": "pompe à chaleur (splits)",
         "source_boiler": "chaudière",
     },
@@ -204,6 +215,8 @@ def settings_from_config(config: Mapping[str, Any]) -> Settings:
 
     return Settings(
         outdoor_threshold=number(CONF_OUTDOOR_THRESHOLD),
+        outdoor_cool_threshold=number(CONF_OUTDOOR_COOL_THRESHOLD),
+        cool_setpoint=number(CONF_COOL_SETPOINT),
         night_setpoint=number(CONF_NIGHT_SETPOINT),
         away_setpoint=number(CONF_AWAY_SETPOINT),
         away_pac_max_hours=number(CONF_AWAY_PAC_MAX_HOURS),
@@ -234,9 +247,6 @@ def settings_from_config(config: Mapping[str, Any]) -> Settings:
         max_preheat_minutes=number(CONF_MAX_PREHEAT_MINUTES),
         manual_override_minutes=number(CONF_MANUAL_OVERRIDE_MINUTES),
         split_fan_preset=str(config.get(CONF_SPLIT_FAN_PRESET, SETTING_DEFAULTS[CONF_SPLIT_FAN_PRESET])),
-        split_fan_oscillating=bool(
-            config.get(CONF_SPLIT_FAN_OSCILLATING, SETTING_DEFAULTS[CONF_SPLIT_FAN_OSCILLATING])
-        ),
         notifications_enabled=bool(
             config.get(
                 CONF_NOTIFICATIONS_ENABLED, SETTING_DEFAULTS[CONF_NOTIFICATIONS_ENABLED]
@@ -279,6 +289,7 @@ class HeatController:
         self._trigger_demand = False  # latched boiler demand (trigger rooms)
         self._trigger_changed_at: Optional[datetime] = None  # for the debounce
         self._solar_bonus = False  # latched soft overheating state
+        self._cool_mode = False  # latched cooling season (hot outside)
         # The decisions and the virtual thermostat follow the thermostat
         # room (the first room by default).
         thermostat_room = next(
@@ -295,6 +306,8 @@ class HeatController:
         self._away_last = shared.away_mode  # no away notification on startup
         self._heating_last: Optional[bool] = None  # no heating notification on startup
         self._heating_rooms: list[str] = []  # rooms of the last heating pass (stop notification)
+        self._cooling_last: Optional[bool] = None  # no cooling notification on startup
+        self._cooling_rooms: list[str] = []  # rooms of the last cooling pass
         # Learned heating rates: persisted store + forecast cache.
         self._store = None  # created in async_start (needs a real hass)
         self._forecast_temp: Optional[float] = None
@@ -677,17 +690,22 @@ class HeatController:
                 bonus=self.settings.solar_bonus,
             )
         away_end = self._away_end()
+        outdoor_temp = _as_float(self.hass.states.get(self.outdoor_sensor))
+        # Cooling season: latched on the outdoor temperature (hot outside),
+        # with hysteresis so a borderline day does not flip every minute.
+        self._cool_mode = next_cool_mode(self.settings, outdoor_temp, self._cool_mode)
         house = compute_house(
             self.settings,
             HouseInputs(
                 now=dt_util.now(),
-                outdoor_temp=_as_float(self.hass.states.get(self.outdoor_sensor)),
+                outdoor_temp=outdoor_temp,
                 away_mode=shared.away_mode,
                 forced_source=shared.forced_source,
                 solar_bonus_active=self._solar_bonus,
                 production=production,
                 consumption=consumption,
                 away_end=away_end,
+                cool_season=self._cool_mode,
                 forecast=await self._forecast_temperature(),
                 # Boiler demand debounce: a latched demand is not
                 # released before the minimum run/stop time has passed.
@@ -709,11 +727,17 @@ class HeatController:
         shared.set_house(house)
 
         # Global decision feeding the entities, built from the house.
-        heating_needed = house.boiler_demand or any(
+        cool = house.cool_season
+        cooling_needed = cool and any(
             decision.want_splits for decision in house.rooms
         )
-        any_preheating = any(decision.preheating for decision in house.rooms)
-        frost = any(
+        heating_needed = not cool and (
+            house.boiler_demand or any(
+                decision.want_splits for decision in house.rooms
+            )
+        )
+        any_preheating = not cool and any(decision.preheating for decision in house.rooms)
+        frost = not cool and any(
             decision.temp is not None
             and decision.temp <= self.settings.frost_setpoint
             for decision in house.rooms
@@ -730,8 +754,10 @@ class HeatController:
             preheating=any_preheating,
             target_setpoint=target
             if target is not None
-            else self.settings.night_setpoint,
+            else (self.settings.cool_setpoint if cool else self.settings.night_setpoint),
             heating_needed=heating_needed or frost,
+            cooling_needed=cooling_needed,
+            cool_season=cool,
             should_use_heat_pump=house.splits_allowed,
             changeover=house.splits_allowed != shared.heat_pump_source,
             frost_protection=frost,
@@ -756,13 +782,32 @@ class HeatController:
         self._heating_last = decision.heating_needed
         self._heating_rooms = heating_rooms
 
+        cooling_rooms = (
+            [room.name for room, d in zip(self.rooms, house.rooms) if d.want_splits]
+            if cooling_needed
+            else []
+        )
+        if self._cooling_last is not None and cooling_needed != self._cooling_last:
+            if cooling_needed:
+                await self._notify(
+                    "cooling_start",
+                    rooms=", ".join(cooling_rooms),
+                    target=f"{decision.target_setpoint:g}",
+                    outdoor=f"{outdoor_temp:g}" if outdoor_temp is not None else "?",
+                )
+            else:
+                await self._notify(
+                    "cooling_stop", rooms=", ".join(self._cooling_rooms)
+                )
+        self._cooling_last = cooling_needed
+        self._cooling_rooms = cooling_rooms
+
         boiler_heating = self._boiler_heating()
         update_room_states(house, self.room_states, boiler_heating)
 
         # Stall detection: a running split that does not progress asks
         # the boiler for help (from the next cycle on, until the target
         # is reached again).
-        outdoor_temp = _as_float(self.hass.states.get(self.outdoor_sensor))
         learned = False
         for decision in house.rooms:
             state = self.room_states.get(decision.room_id)
@@ -1044,19 +1089,25 @@ class HeatController:
             )
             return
 
+        # Cooling season: the splits cool; heating season: they heat.
+        hvac = HVAC_COOL if decision.cool else HVAC_HEAT
+        # The split setpoint sits on the active side of the target: above
+        # it when heating, below it when cooling.
+        offset = -self.settings.split_offset if decision.cool else self.settings.split_offset
+
         for clim in room.climates:
             climate_state = self.hass.states.get(clim)
             hvac_sent = False
-            if climate_state is not None and climate_state.state != HVAC_HEAT:
-                await self._call("climate", "set_hvac_mode", clim, hvac_mode=HVAC_HEAT)
+            if climate_state is not None and climate_state.state != hvac:
+                await self._call("climate", "set_hvac_mode", clim, hvac_mode=hvac)
                 await asyncio.sleep(HVAC_MODE_DELAY_SECONDS)
                 hvac_sent = True
             if decision.cooperative and decision.temp is not None:
                 # Held by the compressor group: aim at the current
                 # temperature, not at the target.
-                setpoint = decision.temp + self.settings.split_offset
+                setpoint = decision.temp + offset
             else:
-                setpoint = (decision.target or 0.0) + self.settings.split_offset
+                setpoint = (decision.target or 0.0) + offset
             clamped, temp_sent = await self._push_setpoint(clim, setpoint)
             # Record the command pushed to this climate: a later change
             # that we did not send is a manual action (override).
@@ -1068,11 +1119,12 @@ class HeatController:
                 cmd.confirmed = True  # the climate already sits at the command
                 if cmd.time is None:
                     cmd.time = now  # adopt the current state as the baseline
-            cmd.hvac = HVAC_HEAT
+            cmd.hvac = hvac
             cmd.temp = clamped
 
-        # Fan preset and oscillation are (re)applied on each start; the
-        # preset may be overridden per room ("inherit" uses the global one).
+        # The fan preset is (re)applied on each start; it may be
+        # overridden per room ("inherit" uses the global one). The swing
+        # direction (up/down) is left to a manual setting on the splits.
         if state.last_want is not True:
             preset = room.fan_preset_or(self.settings.split_fan_preset)
             for fan in room.fans:
@@ -1081,12 +1133,6 @@ class HeatController:
                     "set_preset_mode",
                     fan,
                     preset_mode=preset,
-                )
-                await self._call(
-                    "fan",
-                    "oscillate",
-                    fan,
-                    oscillating=self.settings.split_fan_oscillating,
                 )
         # New command only on the off -> on transition; the switches
         # must follow it (checked on the next passes).

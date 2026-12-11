@@ -26,6 +26,13 @@ already runs for a requesting room, another room of the same compressor
 whose temperature sits in the hysteresis band joins the cycle instead of
 starting its own right after: it is only held (its splits aim at its
 current temperature) and it stops with the requesting room.
+
+Cooling season (summer, `cool_season` latched on the outdoor
+temperature): the splits cool instead of heating — the regulation is
+mirrored (start above target + hysteresis, stop at target), the boiler
+rests at the idle setpoint (it only heats: no demand, fallback,
+pre-heating or learning in the cooling season) and the solar surplus
+bonus does not apply.
 """
 
 from __future__ import annotations
@@ -135,11 +142,33 @@ class HouseInputs:
     solar_bonus_active: bool = False  # latched soft overheating state
     away_end: Optional[datetime] = None  # planned return (away mode)
     forecast: Optional[float] = None  # average forecast outdoor temperature
+    cool_season: bool = False  # latched: hot outside, the splits cool
     # False while the boiler demand debounce holds: a latched demand is
     # not released before the minimum run/stop time has passed, so a
     # room sensor fluttering across its dead band cannot sawtooth the
     # demand (and the boiler setpoint) every minute.
     demand_hold_expired: bool = True
+
+
+def next_cool_mode(
+    settings: Settings,
+    outdoor_temp: Optional[float],
+    previous: bool,
+) -> bool:
+    """Latched cooling season, with a hysteresis band on the outdoor temp.
+
+    Cooling starts once the outdoor temperature reaches the cool
+    threshold and stops only when it falls back to threshold minus the
+    hysteresis, so a borderline day cannot flip the season every minute.
+    An unavailable outdoor sensor never cools (heat side, the boiler).
+    """
+    if outdoor_temp is None:
+        return False
+    if outdoor_temp >= settings.outdoor_cool_threshold:
+        return True
+    if outdoor_temp <= settings.outdoor_cool_threshold - settings.hysteresis:
+        return False
+    return previous
 
 
 def next_solar_bonus(
@@ -187,6 +216,7 @@ class RoomDecision:
     window_blocked: bool = False  # the splits are blocked (open, or just closed)
     time_blocked: bool = False  # a timed split block (button) is active
     cooperative: bool = False  # held by the compressor group (not a requester)
+    cool: bool = False  # cooling season: the splits cool this room
 
     @property
     def blocked(self) -> bool:
@@ -200,6 +230,7 @@ class HouseDecision:
 
     mode: str
     splits_allowed: bool
+    cool_season: bool = False  # the splits cool (summer) instead of heating
     rooms: list[RoomDecision] = field(default_factory=list)
     boiler_demand: bool = False  # trigger or fallback demand (this cycle)
     trigger_demand: bool = False  # latched trigger demand for the next cycle
@@ -223,6 +254,23 @@ def resolve_target(rooms: list[RoomConfig], room: RoomConfig, depth: int = 0) ->
         if followed is not None:
             return resolve_target(rooms, followed, depth + 1)
     return None
+
+
+def resolve_cool_target(
+    rooms: list[RoomConfig],
+    room: RoomConfig,
+    settings: Settings,
+    depth: int = 0,
+) -> float:
+    """Cooling target of a room: its own cool target, the followed room's
+    one, or the global cool setpoint as fallback."""
+    if room.cool_target is not None:
+        return room.cool_target
+    if room.follow_room and depth < 3:
+        followed = next((r for r in rooms if r.id == room.follow_room), None)
+        if followed is not None:
+            return resolve_cool_target(rooms, followed, settings, depth + 1)
+    return settings.cool_setpoint
 
 
 def house_mode(settings: Settings, inputs: HouseInputs) -> str:
@@ -264,6 +312,18 @@ def room_target(
     if target is not None:
         target = max(target, settings.frost_setpoint)
     return target
+
+
+def cool_room_target(
+    settings: Settings,
+    mode: str,
+    base_target: Optional[float],
+) -> float:
+    """Effective cooling target: the room's cool target during the day
+    period, the global cool setpoint at night and in away mode."""
+    if mode == MODE_DAY and base_target is not None:
+        return base_target
+    return settings.cool_setpoint
 
 
 def preheat_duration(
@@ -334,7 +394,14 @@ def compute_house(
     target); `fallback_demand` comes from the stall detection.
     """
     mode = house_mode(settings, inputs)
+    cool = inputs.cool_season
     outdoor_ok = outdoor_allows(settings, inputs)
+    # In the cooling season the outdoor threshold does not apply: the
+    # latched season already means "hot outside", the splits cool (only a
+    # forced boiler source keeps them off).
+    splits_outdoor_ok = (
+        inputs.forced_source != SOURCE_BOILER if cool else outdoor_ok
+    )
     # Heat pump during a short absence: the splits may maintain the away
     # setpoint when the planned return is closer than the configured
     # limit. No planned return means an open-ended (long) absence: the
@@ -375,27 +442,40 @@ def compute_house(
             state.last_want = None
             state.clim_cmd.clear()
         left_alone = state.override_mode is not None
-        base_target = resolve_target(rooms, room)
+        if cool:
+            base_target: Optional[float] = resolve_cool_target(rooms, room, settings)
+        else:
+            base_target = resolve_target(rooms, room)
         # Pre-heating: a room switches to "day" ahead of the schedule
-        # (before the day period, or before the planned return).
-        state.preheat_minutes = preheat_duration(
-            settings, state, base_target, inputs.forecast
-        )
-        preheating, next_preheat = preheat_window(
-            settings, inputs, state.preheat_minutes, mode
-        )
+        # (before the day period, or before the planned return). Heating
+        # only: in the cooling season there is no pre-heating.
+        if cool:
+            state.preheat_minutes = 0.0
+            preheating, next_preheat = False, None
+        else:
+            state.preheat_minutes = preheat_duration(
+                settings, state, base_target, inputs.forecast
+            )
+            preheating, next_preheat = preheat_window(
+                settings, inputs, state.preheat_minutes, mode
+            )
         state.next_preheat = next_preheat
         effective_mode = MODE_DAY if preheating else mode
         # Soft overheating: on a surplus, split rooms aim slightly
         # above their day target (day only, when the splits may run).
+        # Heating only: a surplus never cools below the target.
         if (
-            effective_mode == MODE_DAY
+            not cool
+            and effective_mode == MODE_DAY
             and inputs.solar_bonus_active
             and room.has_splits
             and base_target is not None
         ):
             base_target = base_target + settings.solar_bonus
-        target = room_target(settings, effective_mode, base_target)
+        if cool:
+            target = cool_room_target(settings, effective_mode, base_target)
+        else:
+            target = room_target(settings, effective_mode, base_target)
         controllable = temp is not None and target is not None
         # Window cutoff: an open window stops the splits at once (the
         # minimum run/stop time is bypassed on the way down); once the
@@ -425,17 +505,28 @@ def compute_house(
 
         # The splits do not run while pre-heating, unless the room opted
         # in: its splits (the PAC) then do the pre-heating of this room.
-        room_allowed = (
-            outdoor_ok
-            and (effective_mode == MODE_DAY or away_pac_ok)
-            and (not preheating or room.preheat_with_splits)
-            and not blocked
-        )
+        # In the cooling season they may run in any mode (day, night,
+        # away): the season is hot, the rooms are cooled as needed.
+        if cool:
+            room_allowed = splits_outdoor_ok and not blocked
+        else:
+            room_allowed = (
+                outdoor_ok
+                and (effective_mode == MODE_DAY or away_pac_ok)
+                and (not preheating or room.preheat_with_splits)
+                and not blocked
+            )
 
         if room.has_splits and controllable and room_allowed and not left_alone:
-            # Hysteresis regulation: start below target - hysteresis,
-            # stop back at the target.
-            if state.splits_on:
+            # Hysteresis regulation. Heating: start below target -
+            # hysteresis, stop back at the target. Cooling: the mirror
+            # image, start above target + hysteresis, stop at the target.
+            if cool:
+                if state.splits_on:
+                    want = temp > target
+                else:
+                    want = temp > target + settings.hysteresis
+            elif state.splits_on:
                 want = temp < target
             else:
                 want = temp < target - settings.hysteresis
@@ -454,8 +545,12 @@ def compute_house(
         else:
             want = False
 
+        # The boiler only heats: no trigger demand in the cooling season.
         trigger_cold = bool(
-            room.boiler_trigger and controllable and temp < target - settings.hysteresis
+            not cool
+            and room.boiler_trigger
+            and controllable
+            and temp < target - settings.hysteresis
         )
 
         decisions.append(
@@ -476,6 +571,7 @@ def compute_house(
                 window_open=state.window_open,
                 window_blocked=window_blocked,
                 time_blocked=time_blocked,
+                cool=cool,
             )
         )
 
@@ -493,34 +589,46 @@ def compute_house(
             by_compressor.setdefault(compressor, []).append(decision)
     min_cycle = timedelta(minutes=settings.min_cycle_minutes)
 
+    def beyond_band(decision: RoomDecision) -> bool:
+        """The room is outside the hysteresis band on the active side
+        (below it when heating, above it when cooling)."""
+        if decision.temp is None or decision.target is None:
+            return False
+        if cool:
+            return decision.temp > decision.target + settings.hysteresis
+        return decision.temp < decision.target - settings.hysteresis
+
+    def in_band(decision: RoomDecision) -> bool:
+        """The room sits inside the hysteresis band next to its target."""
+        if decision.temp is None or decision.target is None:
+            return False
+        if cool:
+            return decision.target < decision.temp <= decision.target + settings.hysteresis
+        return (
+            decision.target - settings.hysteresis
+            <= decision.temp
+            < decision.target
+        )
+
     def requests_heat(decision: RoomDecision) -> bool:
         """A running room that is a genuine requester (not held)."""
         if not decision.want_splits:
             return False
         if not states[decision.room_id].cooperative:
             return True
-        # A held room that fell below the hysteresis band asks on its own.
-        return bool(
-            decision.temp is not None
-            and decision.target is not None
-            and decision.temp < decision.target - settings.hysteresis
-        )
+        # A held room that left the hysteresis band asks on its own.
+        return beyond_band(decision)
 
     for group in by_compressor.values():
         requesting = any(requests_heat(d) for d in group)
         for decision in group:
             state = states[decision.room_id]
-            genuine_cold = bool(
-                decision.temp is not None
-                and decision.target is not None
-                and decision.temp < decision.target - settings.hysteresis
-            )
             if requesting:
                 if decision.want_splits:
                     # Still running: a held room stays held, unless it
-                    # fell below the band and requests on its own.
+                    # left the band and requests on its own.
                     decision.cooperative = bool(
-                        state.cooperative and not genuine_cold
+                        state.cooperative and not beyond_band(decision)
                     )
                     continue
                 if not (
@@ -528,11 +636,7 @@ def compute_house(
                     and decision.splits_allowed
                     and not decision.left_alone
                     and not decision.blocked
-                    and decision.temp is not None
-                    and decision.target is not None
-                    and decision.target - settings.hysteresis
-                    <= decision.temp
-                    < decision.target
+                    and in_band(decision)
                 ):
                     continue
                 if (
@@ -570,6 +674,10 @@ def compute_house(
     ):
         trigger_demand = False
     demand = trigger_demand or fallback_demand
+    if cool:
+        # The boiler only heats: no demand at all in the cooling season.
+        trigger_demand = False
+        demand = False
 
     # Normal boiler setpoint: the thermostat room's target.
     thermostat = next((r for r in rooms if r.thermostat_room), None)
@@ -581,23 +689,28 @@ def compute_house(
 
     # The house is in "splits mode" during the real day period when the
     # outdoor allows it; outside the day period, only while a room
-    # pre-heats with its own splits (per-room opt-in).
+    # pre-heats with its own splits (per-room opt-in). In the cooling
+    # season the splits mode is simply the latched season.
     pac_preheat_ids = {
         d.room_id
         for d in decisions
         if d.preheating and d.splits_allowed and states[d.room_id].config.has_splits
     }
-    splits_allowed = outdoor_ok and (
-        mode == MODE_DAY or bool(pac_preheat_ids) or away_pac_ok
-    )
-    # During a pre-heating the boiler rests only when the thermostat room
-    # itself pre-heats with the PAC; otherwise it does the pre-heating,
-    # at the thermostat room's day target.
-    splits_first = outdoor_ok and (
-        mode == MODE_DAY
-        or away_pac_ok
-        or (thermostat is not None and thermostat.id in pac_preheat_ids)
-    )
+    if cool:
+        splits_allowed = splits_outdoor_ok
+        splits_first = splits_outdoor_ok
+    else:
+        splits_allowed = outdoor_ok and (
+            mode == MODE_DAY or bool(pac_preheat_ids) or away_pac_ok
+        )
+        # During a pre-heating the boiler rests only when the thermostat room
+        # itself pre-heats with the PAC; otherwise it does the pre-heating,
+        # at the thermostat room's day target.
+        splits_first = outdoor_ok and (
+            mode == MODE_DAY
+            or away_pac_ok
+            or (thermostat is not None and thermostat.id in pac_preheat_ids)
+        )
     setpoint: Optional[float]
     if splits_first:
         # Mild day: the splits do the work; the boiler only steps in on
@@ -615,6 +728,7 @@ def compute_house(
     return HouseDecision(
         mode=mode,
         splits_allowed=splits_allowed,
+        cool_season=cool,
         rooms=decisions,
         boiler_demand=demand,
         trigger_demand=trigger_demand,

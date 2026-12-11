@@ -333,14 +333,15 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         self.assertIn(
             ("climate", "set_temperature", "climate.salon_gauche", None, 21.5), calls
         )
-        # Fan preset and oscillation on start.
+        # Fan preset on start; the swing oscillation is configured by hand
+        # on the splits, the integration never calls fan.oscillate.
         self.assertTrue(
             any(
                 call[0] == "fan" and call[1] == "set_preset_mode"
                 for call in services.calls
             )
         )
-        self.assertTrue(
+        self.assertFalse(
             any(call[0] == "fan" and call[1] == "oscillate" for call in services.calls)
         )
         # Cuisine is at target: the boiler rests at the idle setpoint.
@@ -357,6 +358,45 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         )
         # Accessory fans follow the splits mode.
         self.assertIn(("fan", "turn_on", "fan.acc", None, None), calls)
+
+    async def test_hot_day_splits_cool_and_boiler_rests(self):
+        """Cooling season (outdoor >= cool threshold): the splits run in
+        cool mode, aim below the cool target, the boiler rests at idle."""
+        controller, shared, services, states = build(
+            subentries=self.rooms_subentries(),
+            outdoor="30.0",
+        )
+        self.seed_room_states(states)
+        states.set("sensor.salon_temp", "27.0")  # hot: above the 26 °C cool target
+        await controller._update_locked()
+        calls = summarise(services)
+
+        house = shared.house
+        self.assertTrue(house.cool_season)
+        self.assertTrue(shared.decision.cool_season)
+        self.assertTrue(shared.decision.cooling_needed)
+        self.assertFalse(shared.decision.heating_needed)
+        salon = house.room("salon")
+        self.assertTrue(salon.cool)
+        self.assertTrue(salon.want_splits)
+        self.assertEqual(salon.target, 26.0)  # global cool setpoint fallback
+        self.assertIn(("switch", "turn_on", "switch.salon_gauche", None, None), calls)
+        self.assertIn(
+            ("climate", "set_hvac_mode", "climate.salon_gauche", "cool", None), calls
+        )
+        # Cooling setpoint = cool target - offset (26 - 2 = 24).
+        self.assertIn(
+            ("climate", "set_temperature", "climate.salon_gauche", None, 24.0), calls
+        )
+        # The boiler rests at the idle setpoint: no demand in the cool season.
+        self.assertFalse(house.boiler_demand)
+        self.assertIn(
+            ("climate", "set_temperature", "climate.boiler", None, 12.0), calls
+        )
+        # No fan oscillation command: the swing direction is set by hand.
+        self.assertFalse(
+            any(call[0] == "fan" and call[1] == "oscillate" for call in services.calls)
+        )
 
     async def test_compressor_cooperation_holds_the_in_band_room(self):
         """Two rooms on one compressor: the in-band room joins, held, and

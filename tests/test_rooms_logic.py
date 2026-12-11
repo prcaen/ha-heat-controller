@@ -1320,6 +1320,90 @@ class TestCompressorCooperation(unittest.TestCase):
         self.assertFalse(house.room("c2").cooperative)
 
 
+class TestCoolSeason(unittest.TestCase):
+    """Cooling season (latched on the outdoor temperature): the splits
+    cool instead of heating, the boiler rests."""
+
+    def test_next_cool_mode_hysteresis(self):
+        s = settings(outdoor_cool_threshold=26.0, hysteresis=0.3)
+        next_cool_mode = rooms_logic.next_cool_mode
+        self.assertTrue(next_cool_mode(s, 26.0, False))  # reaches the threshold
+        self.assertTrue(next_cool_mode(s, 30.0, False))
+        self.assertTrue(next_cool_mode(s, 25.8, True))  # in the band: keep cool
+        self.assertFalse(next_cool_mode(s, 25.8, False))  # in the band: keep heat
+        self.assertFalse(next_cool_mode(s, 25.6, True))  # below the band: heat
+        self.assertFalse(next_cool_mode(s, None, True))  # unknown outdoor: never cool
+
+    def test_cool_season_splits_cool_and_boiler_rests(self):
+        s = settings()
+        r = room(
+            "salon", "Salon", "sensor.salon", target=19.5,
+            switches=("switch.salon",), climates=("climate.salon",),
+        )
+        st = states_of([r], {"salon": 27.0})  # above the 26 °C cool target
+        house = compute_house(
+            s, house_inputs(outdoor_temp=30.0, cool_season=True), [r], st
+        )
+        self.assertTrue(house.cool_season)
+        d = house.room("salon")
+        self.assertTrue(d.cool)
+        self.assertTrue(d.want_splits)
+        self.assertEqual(d.target, 26.0)  # global cool setpoint fallback
+        self.assertFalse(house.boiler_demand)
+        self.assertEqual(house.boiler_setpoint, s.idle_setpoint)
+        self.assertFalse(d.boiler_trigger_cold)  # the boiler only heats
+
+    def test_cool_hysteresis_band_does_not_start(self):
+        s = settings()
+        r = room(
+            "salon", "Salon", "sensor.salon", target=19.5,
+            switches=("switch.salon",), climates=("climate.salon",),
+        )
+        st = states_of([r], {"salon": 26.2})  # within (26, 26.3]
+        house = compute_house(
+            s, house_inputs(outdoor_temp=30.0, cool_season=True), [r], st
+        )
+        self.assertFalse(house.room("salon").want_splits)
+
+    def test_cool_running_split_stops_at_target(self):
+        s = settings()
+        r = room(
+            "salon", "Salon", "sensor.salon", target=19.5,
+            switches=("switch.salon",), climates=("climate.salon",),
+        )
+        st = states_of([r], {"salon": 25.5})
+        st["salon"].splits_on = True
+        st["salon"].last_change = NOW - timedelta(minutes=10)
+        house = compute_house(
+            s, house_inputs(outdoor_temp=30.0, cool_season=True), [r], st
+        )
+        self.assertFalse(house.room("salon").want_splits)
+
+    def test_resolve_cool_target_per_room_follow_and_fallback(self):
+        s = settings(cool_setpoint=26.0)
+        r1 = room("a", "A", "sensor.a", cool_target=24.0)
+        r2 = room("b", "B", "sensor.b", follow_room="a")
+        r3 = room("c", "C", "sensor.c")
+        rooms = [r1, r2, r3]
+        self.assertEqual(rooms_logic.resolve_cool_target(rooms, r1, s), 24.0)
+        self.assertEqual(rooms_logic.resolve_cool_target(rooms, r2, s), 24.0)
+        self.assertEqual(rooms_logic.resolve_cool_target(rooms, r3, s), 26.0)
+
+    def test_heat_season_unchanged_when_not_cool(self):
+        s = settings()
+        r = room(
+            "salon", "Salon", "sensor.salon", target=19.5,
+            switches=("switch.salon",), climates=("climate.salon",),
+        )
+        st = states_of([r], {"salon": 17.0})
+        house = compute_house(s, house_inputs(outdoor_temp=8.0), [r], st)
+        self.assertFalse(house.cool_season)
+        d = house.room("salon")
+        self.assertFalse(d.cool)
+        self.assertTrue(d.want_splits)
+        self.assertEqual(d.target, 19.5)
+
+
 def tearDownModule():
     unload_pure()
 

@@ -91,6 +91,8 @@ class Settings:
     """Settings, already validated and converted."""
 
     outdoor_threshold: float = 3.0
+    outdoor_cool_threshold: float = 26.0
+    cool_setpoint: float = 26.0
     night_setpoint: float = 16.0
     away_setpoint: float = 12.0
     away_pac_max_hours: float = 12.0
@@ -109,7 +111,6 @@ class Settings:
     split_offset: float = 2.0
     boiler_demand_setpoint: float = 21.0
     split_fan_preset: str = "auto"
-    split_fan_oscillating: bool = True
     solar_bonus: float = 0.5
     surplus_threshold: float = 500.0
     fallback_minutes: float = 120.0
@@ -135,6 +136,8 @@ class Decision:
     preheating: bool
     target_setpoint: float
     heating_needed: bool
+    cooling_needed: bool  # cooling season: a split room is above its target
+    cool_season: bool  # latched cooling season (hot outside)
     should_use_heat_pump: bool
     changeover: bool  # the source mode must change now
     frost_protection: bool  # a room is at or below the frost setpoint
