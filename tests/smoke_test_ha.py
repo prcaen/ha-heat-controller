@@ -219,7 +219,7 @@ async def run_pass():
     print("button OK")
 
     thermo = climate_platform.HeatThermostat(entry, shared, mock_ctl)
-    assert thermo.hvac_modes == [HVACMode.HEAT, HVACMode.OFF]
+    assert thermo.hvac_modes == [HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF]
     assert thermo.hvac_mode == HVACMode.HEAT
     assert thermo.hvac_action == HVACAction.HEATING
     assert thermo.target_temperature == 19.5
