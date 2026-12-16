@@ -25,6 +25,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
+from homeassistant.components import logbook
 from homeassistant.core import Event, HomeAssistant, State, callback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.event import async_track_time_interval
@@ -965,13 +966,19 @@ class HeatController:
         return [names[room_id] for room_id in dict.fromkeys(ids) if room_id in names]
 
     async def _notify(self, key: str, **kwargs: Any) -> None:
-        """Send a notification through the configured notify service."""
+        """Record the event in the logbook; push a notification if enabled."""
+        message = self._notification_catalog()[key].format(**kwargs)
+        logbook.async_log_entry(
+            self.hass,
+            name=NOTIFICATION_TITLE,
+            message=message,
+            domain=DOMAIN,
+        )
         if not self.settings.notifications_enabled:
             return
         service = str(self.config.get(CONF_NOTIFY_SERVICE, "") or "")
         if not service:
             return
-        message = self._notification_catalog()[key].format(**kwargs)
         payload: dict[str, Any] = {
             "title": NOTIFICATION_TITLE,
             "message": message,
