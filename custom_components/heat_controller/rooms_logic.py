@@ -163,10 +163,12 @@ def next_cool_mode(
     Cooling starts once the outdoor temperature reaches the cool
     threshold and stops only when it falls back to threshold minus the
     hysteresis, so a borderline day cannot flip the season every minute.
-    An unavailable outdoor sensor never cools (heat side, the boiler).
+    An unavailable outdoor sensor keeps the latched season: a micro-cutout
+    of the sensor must not switch the house back to the heat side (and
+    cut the splits) until the sensor returns.
     """
     if outdoor_temp is None:
-        return False
+        return previous
     if outdoor_temp >= settings.outdoor_cool_threshold:
         return True
     if outdoor_temp <= settings.outdoor_cool_threshold - settings.hysteresis:
@@ -174,23 +176,43 @@ def next_cool_mode(
     return previous
 
 
+# Hysteresis band (W) around the production threshold when no consumption
+# sensor is configured, so the bonus does not flip on/off around it.
+PRODUCTION_BAND_WATTS = 100.0
+
+
 def next_solar_bonus(
     settings: Settings,
     production: Optional[float],
     consumption: Optional[float],
     previous: bool,
+    has_consumption_sensor: bool = False,
 ) -> bool:
-    """Soft overheating state, with a hysteresis band on the surplus.
+    """Soft overheating state, latched with a hysteresis band.
 
     With a consumption sensor: the bonus starts once the surplus
     (production - consumption) reaches the threshold and stops only when
     it falls to minus the threshold, so the splits' own consumption
-    cannot flip the mode. Without one, the existing production threshold
-    is used.
+    cannot flip the mode. If the sensor is configured but its value is
+    unavailable, the surplus is unknown: the previous state is kept — the
+    code never falls back to the production alone, which could trigger
+    the bonus while the house consumes everything. Without a consumption
+    sensor, the production threshold is used, with its own band so the
+    bonus does not oscillate around it; an unavailable production sensor
+    also keeps the previous state.
     """
-    if consumption is None:
-        return production is not None and production >= settings.production_threshold
-    surplus = (production or 0.0) - consumption
+    if has_consumption_sensor:
+        if production is None or consumption is None:
+            return previous
+        surplus = production - consumption
+    else:
+        if production is None:
+            return previous
+        if production >= settings.production_threshold:
+            return True
+        if production <= settings.production_threshold - PRODUCTION_BAND_WATTS:
+            return False
+        return previous
     if surplus >= settings.surplus_threshold:
         return True
     if surplus <= -settings.surplus_threshold:
@@ -676,14 +698,24 @@ def compute_house(
     # demand debounce (the minimum run/stop time) has expired, so a
     # sensor fluttering across its dead band cannot flip the demand
     # every pass.
-    controllable_trigger = [d for d in decisions if d.controllable]
+    # Only the trigger rooms with a usable sensor take part in the
+    # release: a trigger room whose sensor is unavailable keeps the
+    # demand latched (an empty list would release it via all([])).
+    controllable_trigger = [
+        d
+        for d in decisions
+        if d.controllable and states[d.room_id].config.boiler_trigger
+    ]
     if any(d.boiler_trigger_cold for d in controllable_trigger):
         trigger_demand = True
-    elif inputs.demand_hold_expired and all(
-        not d.boiler_trigger_cold
-        and d.temp >= d.target + settings.hysteresis  # type: ignore[operator]
-        for d in controllable_trigger
-        if states[d.room_id].config.boiler_trigger
+    elif (
+        inputs.demand_hold_expired
+        and controllable_trigger
+        and all(
+            not d.boiler_trigger_cold
+            and d.temp >= d.target + settings.hysteresis  # type: ignore[operator]
+            for d in controllable_trigger
+        )
     ):
         trigger_demand = False
     if cool:

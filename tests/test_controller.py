@@ -6,6 +6,7 @@ is not installed (the CI integration job installs it).
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
@@ -1140,6 +1141,36 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertTrue(any("Away mode" in m for m in logbook_messages))
 
+    async def test_away_without_planned_return_ends_at_the_next_return_time(self):
+        """No planned return: the absence ends at the next occurrence of
+        `return_time` (tomorrow if already passed), and the start
+        notification announces that effective end."""
+        controller, shared, services, states = build(
+            {
+                "notify_service": "notify.mobile_app_phone",
+                "return_time": "18:00:00",
+            },
+            subentries=self.rooms_subentries(),
+        )
+        self.seed_room_states(states)
+        shared.set_away_mode(True)  # no away_until
+        await controller._update_locked()
+        # The absence does not end at once: the end is the next 18:00.
+        self.assertTrue(shared.away_mode)
+        away_end = controller._away_end()
+        self.assertIsNotNone(away_end)
+        self.assertEqual((away_end.hour, away_end.minute), (18, 0))
+        self.assertGreater(away_end, dt_util.now())
+        # The notification announces the effective return, not "no return".
+        await asyncio.gather(*list(controller._background_tasks))
+        away_calls = [
+            c for c in services.calls
+            if c[0] == "notify" and "Away mode" in c[2]["message"]
+        ]
+        self.assertEqual(len(away_calls), 1)
+        self.assertIn("Planned return", away_calls[0][2]["message"])
+        self.assertIn("18:00", away_calls[0][2]["message"])
+
     async def test_heating_start_stop_notification_with_source_and_target(self):
         controller, shared, services, states = build(
             {
@@ -1309,6 +1340,8 @@ class TestSplitBlockButton(unittest.IsolatedAsyncioTestCase):
         )
         self.seed(states)
         await controller.async_block_split("chambre")
+        # Push notifications run in background tasks: let them finish.
+        await asyncio.gather(*list(controller._background_tasks))
         state = controller.room_states["chambre"]
         self.assertIsNotNone(state.block_until)
         self.assertGreater(state.block_until, dt_util.now() + timedelta(minutes=59))

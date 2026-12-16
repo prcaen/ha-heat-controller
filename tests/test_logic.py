@@ -23,6 +23,7 @@ _spec.loader.exec_module(logic)
 parse_time = logic.parse_time
 target_temperature = logic.target_temperature
 at_time = logic.at_time
+next_time_of_day = logic.next_time_of_day
 time_of_day = logic.time_of_day
 Settings = logic.Settings
 
@@ -46,6 +47,20 @@ class TestFormats(unittest.TestCase):
         self.assertEqual((moment.hour, moment.minute), (18, 30))
         tod = time_of_day(timedelta(hours=6, minutes=15))
         self.assertEqual((tod.hour, tod.minute), (6, 15))
+
+    def test_next_time_of_day(self):
+        import datetime as dt
+
+        now = dt.datetime(2026, 10, 21, 20, 0, 0)
+        # Still ahead today: today at that time.
+        moment = next_time_of_day(now, timedelta(hours=22, minutes=30))
+        self.assertEqual(moment, dt.datetime(2026, 10, 21, 22, 30, 0))
+        # Already passed today: tomorrow (the absence does not end at once).
+        moment = next_time_of_day(now, timedelta(hours=18, minutes=0))
+        self.assertEqual(moment, dt.datetime(2026, 10, 22, 18, 0, 0))
+        # Exactly now: the next occurrence is tomorrow.
+        moment = next_time_of_day(now, timedelta(hours=20))
+        self.assertEqual(moment, dt.datetime(2026, 10, 22, 20, 0, 0))
 
 
 class TestSettingsDefaults(unittest.TestCase):

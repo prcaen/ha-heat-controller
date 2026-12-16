@@ -368,6 +368,23 @@ class TestBoiler(unittest.TestCase):
         self.assertFalse(house.boiler_demand)
         self.assertFalse(house.trigger_demand)
 
+    def test_trigger_sensor_unavailable_keeps_the_demand(self):
+        """A trigger room whose sensor is unavailable must not release the
+        demand: the release list is empty and all([]) is True."""
+        rooms = [
+            room("salon", "Salon", "sensor.salon", target=19.5, thermostat_room=True),
+        ]
+        states = states_of(rooms, {"salon": 18.0})  # cold: demand on
+        house = compute_house(settings(), house_inputs(), rooms, states,
+                              trigger_demand=False)
+        self.assertTrue(house.boiler_demand)
+        # The sensor goes unavailable: the demand stays latched.
+        states["salon"].temp = None
+        house = compute_house(settings(), house_inputs(), rooms, states,
+                              trigger_demand=True, demand=True)
+        self.assertTrue(house.trigger_demand)
+        self.assertTrue(house.boiler_demand)
+
     def test_global_demand_min_on_min_off(self):
         """The global demand (trigger or fallback) is held for the
         minimum run/stop time in both directions: no short cycles."""
@@ -448,20 +465,39 @@ class TestSolarBonus(unittest.TestCase):
     def test_surplus_hysteresis_band(self):
         s = settings(surplus_threshold=500.0)
         next_bonus = rooms_logic.next_solar_bonus
+        on = dict(has_consumption_sensor=True)
         # Surplus >= +threshold: bonus on.
-        self.assertTrue(next_bonus(s, 1500.0, 1000.0, False))
+        self.assertTrue(next_bonus(s, 1500.0, 1000.0, False, **on))
         # Surplus between -threshold and +threshold: keep the previous state.
-        self.assertTrue(next_bonus(s, 1000.0, 1000.0, True))  # surplus 0
-        self.assertFalse(next_bonus(s, 1000.0, 1000.0, False))
+        self.assertTrue(next_bonus(s, 1000.0, 1000.0, True, **on))  # surplus 0
+        self.assertFalse(next_bonus(s, 1000.0, 1000.0, False, **on))
         # Surplus <= -threshold: bonus off.
-        self.assertFalse(next_bonus(s, 800.0, 1400.0, True))
+        self.assertFalse(next_bonus(s, 800.0, 1400.0, True, **on))
+
+    def test_consumption_sensor_unavailable_keeps_the_previous_state(self):
+        """A configured but unavailable consumption sensor means an unknown
+        surplus: the previous state is kept — never a silent fallback to
+        the production alone (the house may be consuming everything)."""
+        s = settings(production_threshold=500.0, surplus_threshold=500.0)
+        next_bonus = rooms_logic.next_solar_bonus
+        on = dict(has_consumption_sensor=True)
+        self.assertFalse(next_bonus(s, 3000.0, None, False, **on))
+        self.assertTrue(next_bonus(s, 3000.0, None, True, **on))
+        self.assertFalse(next_bonus(s, None, 100.0, False, **on))
 
     def test_fallback_without_consumption_sensor(self):
         s = settings(production_threshold=500.0)
         next_bonus = rooms_logic.next_solar_bonus
+        band = rooms_logic.PRODUCTION_BAND_WATTS
         self.assertTrue(next_bonus(s, 650.0, None, False))
+        # Hysteresis band around the threshold: no oscillation around 500 W.
+        self.assertTrue(next_bonus(s, 500.0 - band / 2, None, True))
+        self.assertFalse(next_bonus(s, 500.0 - band / 2, None, False))
+        self.assertFalse(next_bonus(s, 500.0 - band, None, True))
         self.assertFalse(next_bonus(s, 400.0, None, True))
-        self.assertFalse(next_bonus(s, None, None, True))
+        # Unknown production: keep the previous state.
+        self.assertTrue(next_bonus(s, None, None, True))
+        self.assertFalse(next_bonus(s, None, None, False))
 
     def test_bonus_raises_split_room_targets_only(self):
         rooms = [
@@ -1370,7 +1406,10 @@ class TestCoolSeason(unittest.TestCase):
         self.assertTrue(next_cool_mode(s, 25.8, True))  # in the band: keep cool
         self.assertFalse(next_cool_mode(s, 25.8, False))  # in the band: keep heat
         self.assertFalse(next_cool_mode(s, 25.6, True))  # below the band: heat
-        self.assertFalse(next_cool_mode(s, None, True))  # unknown outdoor: never cool
+        # Unknown outdoor sensor: the latched season is kept, a micro-cutout
+        # of the sensor must not switch the house back to the heat side.
+        self.assertTrue(next_cool_mode(s, None, True))
+        self.assertFalse(next_cool_mode(s, None, False))
 
     def test_cool_season_splits_cool_and_boiler_rests(self):
         s = settings()
