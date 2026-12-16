@@ -161,6 +161,13 @@ def build(
     return controller, shared, services, states
 
 
+async def drain_background(controller) -> None:
+    """Let the background push-notification tasks finish: the fake services
+    never yield to the event loop, so the spawned tasks only run here."""
+    while controller._background_tasks:
+        await asyncio.gather(*list(controller._background_tasks))
+
+
 def summarise(services: FakeServices) -> list[tuple]:
     """(domain, service, entity_id, hvac_mode, temperature) of each call."""
     return [
@@ -1048,6 +1055,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         self.seed_room_states(states)
         states.set("sensor.conso", "1000.0")  # surplus +500 W: bonus on
         await controller._update_locked()
+        await drain_background(controller)
         surplus_calls = [
             c for c in services.calls
             if c[0] == "notify" and "surplus" in c[2].get("message", "").lower()
@@ -1058,6 +1066,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
 
         # Still active on the next pass: no repeated notification.
         await controller._update_locked()
+        await drain_background(controller)
         surplus_calls = [
             c for c in services.calls
             if c[0] == "notify" and "surplus" in c[2].get("message", "").lower()
@@ -1067,6 +1076,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         # The surplus drops below -threshold: bonus off, no notification.
         states.set("sensor.conso", "2200.0")
         await controller._update_locked()
+        await drain_background(controller)
         self.assertFalse(controller._solar_bonus)
         surplus_calls = [
             c for c in services.calls
@@ -1096,6 +1106,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         # A stalled split asks the boiler: fallback notification.
         controller.room_states["salon"].fallback = True
         await controller._update_locked()
+        await drain_background(controller)
         fallback_calls = [
             c for c in notify_calls() if "boiler takes over" in c[2]["message"]
         ]
@@ -1107,6 +1118,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         shared.set_away_mode(True)
         shared.set_away_until(dt_util.now() + timedelta(hours=8))
         await controller._update_locked()
+        await drain_background(controller)
         away_calls = [
             c for c in notify_calls() if "Away mode" in c[2]["message"]
         ]
@@ -1117,6 +1129,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         shared.set_away_mode(False)
         shared.set_away_until(None)
         await controller._update_locked()
+        await drain_background(controller)
         away_calls = [
             c for c in notify_calls() if "Away mode" in c[2]["message"]
         ]
@@ -1162,7 +1175,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((away_end.hour, away_end.minute), (18, 0))
         self.assertGreater(away_end, dt_util.now())
         # The notification announces the effective return, not "no return".
-        await asyncio.gather(*list(controller._background_tasks))
+        await drain_background(controller)
         away_calls = [
             c for c in services.calls
             if c[0] == "notify" and "Away mode" in c[2]["message"]
@@ -1189,6 +1202,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         # The salon cools down: the splits start, one notification.
         states.set("sensor.salon_temp", "17.0")
         await controller._update_locked()
+        await drain_background(controller)
         self.assertTrue(shared.decision.heating_needed)
         notify_calls = [call for call in services.calls if call[0] == "notify"]
         self.assertEqual(len(notify_calls), 1)
@@ -1203,6 +1217,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
 
         # Still heating on the next pass: no repeated notification.
         await controller._update_locked()
+        await drain_background(controller)
         notify_calls = [call for call in services.calls if call[0] == "notify"]
         self.assertEqual(len(notify_calls), 1)
 
@@ -1211,6 +1226,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         states.set("sensor.salon_temp", "20.0")
         controller.room_states["salon"].last_change = dt_util.now() - timedelta(minutes=31)
         await controller._update_locked()
+        await drain_background(controller)
         self.assertFalse(shared.decision.heating_needed)
         notify_calls = [call for call in services.calls if call[0] == "notify"]
         self.assertEqual(len(notify_calls), 2)
@@ -1230,6 +1246,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
 
         states.set("sensor.cuisine_temp", "18.0")  # trigger room cold
         await controller._update_locked()
+        await drain_background(controller)
         self.assertTrue(shared.decision.heating_needed)
         notify_calls = [call for call in services.calls if call[0] == "notify"]
         self.assertEqual(len(notify_calls), 1)
@@ -1255,6 +1272,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         shared.set_away_mode(True)
         shared.set_away_until(dt_util.now() + timedelta(hours=8))
         await controller._update_locked()
+        await drain_background(controller)
         notify_calls = [call for call in services.calls if call[0] == "notify"]
         self.assertEqual(len(notify_calls), 1)
         _, service, data, target = notify_calls[0]
@@ -1341,7 +1359,7 @@ class TestSplitBlockButton(unittest.IsolatedAsyncioTestCase):
         self.seed(states)
         await controller.async_block_split("chambre")
         # Push notifications run in background tasks: let them finish.
-        await asyncio.gather(*list(controller._background_tasks))
+        await drain_background(controller)
         state = controller.room_states["chambre"]
         self.assertIsNotNone(state.block_until)
         self.assertGreater(state.block_until, dt_util.now() + timedelta(minutes=59))
