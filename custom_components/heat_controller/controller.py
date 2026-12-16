@@ -85,7 +85,7 @@ from .const import (
 from .logic import (
     Decision,
     Settings,
-    at_time,
+    next_time_of_day,
     parse_time,
     target_temperature,
 )
@@ -303,6 +303,8 @@ class HeatController:
         self._lock = asyncio.Lock()
         self._cancel: list[Callable] = []
         self._first_run = True
+        self._update_pending = False  # an event arrived during a pass
+        self._background_tasks: set[asyncio.Task] = set()  # push notifications
         self._away_last = shared.away_mode  # no away notification on startup
         self._heating_last: Optional[bool] = None  # no heating notification on startup
         self._heating_rooms: list[str] = []  # rooms of the last heating pass (stop notification)
@@ -403,12 +405,22 @@ class HeatController:
     # --- Decision ------------------------------------------------------------
 
     async def async_update(self) -> None:
-        """Full pass: decision then application (serialized)."""
+        """Full pass: decision then application (serialized).
+
+        An event arriving during a pass is not dropped: it schedules one
+        more pass right after the current one, so a window opening is
+        handled at the end of the current pass at the latest instead of
+        waiting for the next heartbeat.
+        """
         if self._lock.locked():
+            self._update_pending = True
             return
         async with self._lock:
             try:
                 await self._update_locked()
+                while self._update_pending:
+                    self._update_pending = False
+                    await self._update_locked()
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Error during the control pass")
             finally:
@@ -427,13 +439,14 @@ class HeatController:
         return target if target is not None else self.settings.night_setpoint
 
     def _away_end(self) -> Optional[datetime]:
-        """Effective end of the absence: the planned return, or the
-        daily return time as a fallback."""
+        """Effective end of the absence: the planned return, or the next
+        occurrence of the daily return time as a fallback (tomorrow if it
+        has already passed today)."""
         now = dt_util.now()
         if self.shared.away_until is not None:
             return self.shared.away_until
         if self.shared.away_mode:
-            return at_time(now, self.settings.return_time)
+            return next_time_of_day(now, self.settings.return_time)
         return None
 
     async def _update_locked(self) -> None:
@@ -450,8 +463,12 @@ class HeatController:
         # Away mode start/end notifications (whatever triggered them).
         if shared.away_mode != self._away_last:
             if shared.away_mode:
-                if shared.away_until is not None:
-                    when = dt_util.as_local(shared.away_until).strftime("%d/%m %H:%M")
+                # The effective end is always known in away mode (planned
+                # return, else the next daily return time): the notification
+                # always announces when the absence ends.
+                away_end = self._away_end()
+                if away_end is not None:
+                    when = dt_util.as_local(away_end).strftime("%d/%m %H:%M")
                     await self._notify("away_start", when=when)
                 else:
                     await self._notify("away_start_open")
@@ -675,7 +692,11 @@ class HeatController:
         )
         previous_bonus = self._solar_bonus
         self._solar_bonus = next_solar_bonus(
-            self.settings, production, consumption, self._solar_bonus
+            self.settings,
+            production,
+            consumption,
+            self._solar_bonus,
+            has_consumption_sensor=bool(self.consumption_sensor),
         )
         if self._solar_bonus and not previous_bonus:
             # The surplus starts being used: notify once, on the rising edge.
@@ -911,14 +932,20 @@ class HeatController:
         self._forecast_temp = None
         for forecast_type, count in (("hourly", 6), ("daily", 1)):
             try:
-                response = await self.hass.services.async_call(
-                    "weather",
-                    "get_forecasts",
-                    {"type": forecast_type},
-                    target={"entity_id": entity},
-                    blocking=True,
-                    return_response=True,
+                response = await asyncio.wait_for(
+                    self.hass.services.async_call(
+                        "weather",
+                        "get_forecasts",
+                        {"type": forecast_type},
+                        target={"entity_id": entity},
+                        blocking=True,
+                        return_response=True,
+                    ),
+                    SERVICE_TIMEOUT_SECONDS,
                 )
+            except TimeoutError:
+                _LOGGER.warning("Timeout of the weather.get_forecasts call")
+                continue
             except Exception:  # noqa: BLE001 - no weather service or entity
                 continue
             items = ((response or {}).get(entity) or {}).get("forecast", [])
@@ -965,8 +992,19 @@ class HeatController:
                 ids.append(thermostat.id)
         return [names[room_id] for room_id in dict.fromkeys(ids) if room_id in names]
 
+    def _spawn(self, coro) -> None:
+        """Run a coroutine in a background task (fire and forget)."""
+        task = asyncio.ensure_future(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
     async def _notify(self, key: str, **kwargs: Any) -> None:
-        """Record the event in the logbook; push a notification if enabled."""
+        """Record the event in the logbook; push a notification if enabled.
+
+        The push runs in a background task bounded by
+        SERVICE_TIMEOUT_SECONDS: a notify service that does not answer
+        cannot block the control pass (and the passes after it).
+        """
         message = self._notification_catalog()[key].format(**kwargs)
         logbook.async_log_entry(
             self.hass,
@@ -979,6 +1017,10 @@ class HeatController:
         service = str(self.config.get(CONF_NOTIFY_SERVICE, "") or "")
         if not service:
             return
+        self._spawn(self._push_notification(key, service, message))
+
+    async def _push_notification(self, key: str, service: str, message: str) -> None:
+        """Send one push notification, bounded by a timeout."""
         payload: dict[str, Any] = {
             "title": NOTIFICATION_TITLE,
             "message": message,
@@ -988,12 +1030,17 @@ class HeatController:
         if target:
             call_kwargs["target"] = {ATTR_ENTITY_ID: target}
         try:
-            await self.hass.services.async_call(
-                "notify",
-                service.removeprefix("notify."),
-                payload,
-                **call_kwargs,
+            await asyncio.wait_for(
+                self.hass.services.async_call(
+                    "notify",
+                    service.removeprefix("notify."),
+                    payload,
+                    **call_kwargs,
+                ),
+                SERVICE_TIMEOUT_SECONDS,
             )
+        except TimeoutError:
+            _LOGGER.warning("Timeout of the %s notification", key)
         except Exception:  # noqa: BLE001 - missing service or entity
             _LOGGER.warning("Could not send the %s notification", key, exc_info=True)
 

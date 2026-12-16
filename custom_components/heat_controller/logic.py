@@ -47,6 +47,15 @@ def at_time(now: datetime, since_midnight: timedelta) -> datetime:
     return now.replace(hour=0, minute=0, second=0, microsecond=0) + since_midnight
 
 
+def next_time_of_day(now: datetime, since_midnight: timedelta) -> datetime:
+    """The next occurrence of the given time of day: today if it is still
+    ahead, tomorrow if it has already passed."""
+    moment = at_time(now, since_midnight)
+    if moment <= now:
+        moment += timedelta(days=1)
+    return moment
+
+
 def time_of_day(since_midnight: timedelta) -> time:
     """The time of day corresponding to a duration since midnight."""
     return (datetime.min + since_midnight).time()
