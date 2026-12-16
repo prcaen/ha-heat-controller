@@ -59,7 +59,6 @@ class TestSettingsDefaults(unittest.TestCase):
         self.assertEqual(s.hysteresis, 0.3)
         self.assertEqual(s.min_cycle_minutes, 5.0)
         self.assertEqual(s.split_offset, 2.0)
-        self.assertEqual(s.boiler_demand_setpoint, 21.0)
         self.assertEqual(s.day_start_week, timedelta(hours=7))
         self.assertEqual(s.day_end_week, timedelta(hours=22))
         self.assertEqual(s.day_start_weekend, timedelta(hours=7))

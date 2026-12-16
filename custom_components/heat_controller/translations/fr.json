@@ -38,7 +38,6 @@
           "day_end_weekend": "Fin de la période jour (week-end)",
           "return_time": "Heure de retour en mode absence",
           "split_offset": "Décalage de consigne des splits (°C)",
-          "boiler_demand_setpoint": "Consigne de demande chaudière (°C)",
           "split_fan_preset": "Preset du ventilateur des splits",
           "solar_bonus": "Bonus surplus solaire (°C)",
           "surplus_threshold": "Seuil de surplus solaire (W)",
@@ -94,7 +93,6 @@
           "day_end_weekend": "Fin de la période jour (week-end)",
           "return_time": "Heure de retour en mode absence",
           "split_offset": "Décalage de consigne des splits (°C)",
-          "boiler_demand_setpoint": "Consigne de demande chaudière (°C)",
           "split_fan_preset": "Preset du ventilateur des splits",
           "solar_bonus": "Bonus surplus solaire (°C)",
           "surplus_threshold": "Seuil de surplus solaire (W)",
@@ -269,9 +267,6 @@
       },
       "split_offset": {
         "name": "Décalage de consigne des splits"
-      },
-      "boiler_demand_setpoint": {
-        "name": "Consigne de demande chaudière"
       },
       "solar_bonus": {
         "name": "Bonus surplus solaire"

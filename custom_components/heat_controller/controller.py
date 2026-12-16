@@ -36,7 +36,6 @@ from .const import (
     CONF_AWAY_PAC_MAX_HOURS,
     CONF_AWAY_SETPOINT,
     CONF_BOILER_CLIMATE,
-    CONF_BOILER_DEMAND_SETPOINT,
     CONF_CONSUMPTION_SENSOR,
     CONF_COOL_SETPOINT,
     CONF_DAY_END_WEEK,
@@ -238,7 +237,6 @@ def settings_from_config(config: Mapping[str, Any]) -> Settings:
         ),
         return_time=moment(CONF_RETURN_TIME),
         split_offset=number(CONF_SPLIT_OFFSET),
-        boiler_demand_setpoint=number(CONF_BOILER_DEMAND_SETPOINT),
         solar_bonus=number(CONF_SOLAR_BONUS),
         surplus_threshold=number(CONF_SURPLUS_THRESHOLD),
         fallback_minutes=number(CONF_FALLBACK_MINUTES),
@@ -286,8 +284,9 @@ class HeatController:
         self.room_states: dict[str, RoomState] = {
             room.id: RoomState(room) for room in self.rooms
         }
-        self._trigger_demand = False  # latched boiler demand (trigger rooms)
-        self._trigger_changed_at: Optional[datetime] = None  # for the debounce
+        self._trigger_demand = False  # latched trigger demand (trigger rooms)
+        self._demand = False  # latched global boiler demand (trigger + fallback)
+        self._demand_changed_at: Optional[datetime] = None  # for the min-on/min-off
         self._solar_bonus = False  # latched soft overheating state
         self._cool_mode = False  # latched cooling season (hot outside)
         # The decisions and the virtual thermostat follow the thermostat
@@ -707,11 +706,13 @@ class HeatController:
                 away_end=away_end,
                 cool_season=self._cool_mode,
                 forecast=await self._forecast_temperature(),
-                # Boiler demand debounce: a latched demand is not
-                # released before the minimum run/stop time has passed.
+                # Boiler demand debounce: while the minimum run/stop
+                # time has not passed since the last demand change,
+                # the global demand keeps its previous value (min-on
+                # and min-off, so the boiler does not short-cycle).
                 demand_hold_expired=(
-                    self._trigger_changed_at is None
-                    or dt_util.now() - self._trigger_changed_at
+                    self._demand_changed_at is None
+                    or dt_util.now() - self._demand_changed_at
                     >= timedelta(minutes=self.settings.min_cycle_minutes)
                 ),
             ),
@@ -719,10 +720,12 @@ class HeatController:
             self.room_states,
             trigger_demand=self._trigger_demand,
             fallback_demand=any(state.fallback for state in self.room_states.values()),
+            demand=self._demand,
         )
-        if house.trigger_demand != self._trigger_demand:
-            # Latched demand changed now: the debounce window restarts.
-            self._trigger_changed_at = dt_util.now()
+        if house.boiler_demand != self._demand:
+            # Global demand changed now: the min-on/min-off window restarts.
+            self._demand_changed_at = dt_util.now()
+        self._demand = house.boiler_demand
         self._trigger_demand = house.trigger_demand
         shared.set_house(house)
 

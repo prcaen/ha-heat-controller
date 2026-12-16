@@ -193,7 +193,7 @@ async def run_pass():
         for c in fake_services.calls
     ]
     assert shared.house.boiler_demand is True
-    assert ("climate", "set_temperature", "climate.netatmo", None, 21.0) in summary2
+    assert ("climate", "set_temperature", "climate.netatmo", None, 19.5) in summary2
     print("trigger demand pass OK")
 
     # Settings entities and the virtual thermostat
