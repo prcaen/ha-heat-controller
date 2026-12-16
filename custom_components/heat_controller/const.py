@@ -226,7 +226,7 @@ SETTING_NUMBERS: dict[str, dict[str, Any]] = {
         "device_class": "duration", "mode": "box",
     },
     CONF_MIN_CYCLE_MINUTES: {
-        "min": 30.0, "max": 120.0, "step": 1.0, "unit": "min",
+        "min": 5.0, "max": 120.0, "step": 1.0, "unit": "min",
         "device_class": "duration",
     },
     CONF_INITIAL_PREHEAT_MINUTES: {
