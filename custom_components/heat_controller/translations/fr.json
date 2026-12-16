@@ -42,7 +42,7 @@
           "solar_bonus": "Bonus surplus solaire (°C)",
           "surplus_threshold": "Seuil de surplus solaire (W)",
           "fallback_minutes": "Délai avant que la chaudière prenne le relais d'un split bloqué (min)",
-          "min_cycle_minutes": "Durée minimale de marche/arrêt des splits (min)",
+          "min_cycle_minutes": "Durée minimale de marche/arrêt (min)",
           "initial_preheat_minutes": "Durée de préchauffe avant qu'une vitesse soit apprise (min)",
           "max_preheat_minutes": "Durée maximale de préchauffe (min)",
           "manual_override_minutes": "Durée de l'override manuel d'un split (min)",
@@ -97,7 +97,7 @@
           "solar_bonus": "Bonus surplus solaire (°C)",
           "surplus_threshold": "Seuil de surplus solaire (W)",
           "fallback_minutes": "Délai avant que la chaudière prenne le relais d'un split bloqué (min)",
-          "min_cycle_minutes": "Durée minimale de marche/arrêt des splits (min)",
+          "min_cycle_minutes": "Durée minimale de marche/arrêt (min)",
           "initial_preheat_minutes": "Durée de préchauffe avant qu'une vitesse soit apprise (min)",
           "max_preheat_minutes": "Durée maximale de préchauffe (min)",
           "manual_override_minutes": "Durée de l'override manuel d'un split (min)",
@@ -278,7 +278,7 @@
         "name": "Délai de repli chaudière"
       },
       "min_cycle_minutes": {
-        "name": "Durée minimale de marche/arrêt des splits"
+        "name": "Durée minimale de marche/arrêt"
       },
       "initial_preheat_minutes": {
         "name": "Durée de préchauffe initiale"

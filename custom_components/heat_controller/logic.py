@@ -113,7 +113,7 @@ class Settings:
     solar_bonus: float = 0.5
     surplus_threshold: float = 500.0
     fallback_minutes: float = 120.0
-    min_cycle_minutes: float = 5.0
+    min_cycle_minutes: float = 30.0
     initial_preheat_minutes: float = 60.0
     max_preheat_minutes: float = 180.0
     manual_override_minutes: float = 180.0  # a manual split change leaves the room alone

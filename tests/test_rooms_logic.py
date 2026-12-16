@@ -234,14 +234,17 @@ class TestRoomRegulation(unittest.TestCase):
         house = compute_house(settings(), house_inputs(), self.rooms, states)
         self.assertTrue(house.room("cleo").want_splits)
 
-    def test_split_stops_back_at_target(self):
+    def test_split_stops_above_target_plus_hysteresis(self):
         states = states_of(self.rooms, {"salon": 19.0, "cleo": 18.0})
         states["cleo"].splits_on = True
         house = compute_house(settings(), house_inputs(), self.rooms, states)
-        self.assertFalse(house.room("cleo").want_splits)  # at target: stop
-        states["cleo"].temp = 17.9
+        self.assertTrue(house.room("cleo").want_splits)  # at target: keep heating
+        states["cleo"].temp = 18.2  # still below target + hysteresis
         house = compute_house(settings(), house_inputs(), self.rooms, states)
-        self.assertTrue(house.room("cleo").want_splits)  # still on: keep heating
+        self.assertTrue(house.room("cleo").want_splits)
+        states["cleo"].temp = 18.3  # target + hysteresis: stop
+        house = compute_house(settings(), house_inputs(), self.rooms, states)
+        self.assertFalse(house.room("cleo").want_splits)
 
     def test_follow_room_target(self):
         rooms = [
@@ -289,9 +292,9 @@ class TestBoiler(unittest.TestCase):
         )
         self.assertTrue(house.boiler_demand)
         self.assertEqual(house.boiler_setpoint, 19.5)
-        # Every trigger room back at target: the boiler rests again.
-        states["bain"].temp = 19.5
-        states["cuisine"].temp = 19.5
+        # Every trigger room back above target + hysteresis: the boiler rests.
+        states["bain"].temp = 19.9
+        states["cuisine"].temp = 19.9
         house = compute_house(
             settings(), house_inputs(), self.rooms, states, trigger_demand=True
         )
@@ -351,9 +354,9 @@ class TestBoiler(unittest.TestCase):
         house = compute_house(settings(), house_inputs(), rooms, states,
                               trigger_demand=False)
         self.assertTrue(house.boiler_demand)
-        # The sensor bounces back above the target, but the debounce
-        # holds the demand for the minimum run/stop time.
-        states["salon"].temp = 19.7
+        # The sensor bounces back above target + hysteresis, but the
+        # debounce holds the demand for the minimum run/stop time.
+        states["salon"].temp = 19.9
         house = compute_house(settings(), house_inputs(
             demand_hold_expired=False
         ), rooms, states, trigger_demand=True, demand=True)
@@ -677,7 +680,7 @@ class TestMinCycle(unittest.TestCase):
 
     def test_change_after_the_minimum_time_is_applied(self):
         s = settings(min_cycle_minutes=5)
-        states = states_of(self.rooms, {"salon": 19.6})
+        states = states_of(self.rooms, {"salon": 20.0})  # above target + hysteresis
         states["salon"].splits_on = True
         states["salon"].last_change = NOW - timedelta(minutes=6)
         house = compute_house(s, house_inputs(), self.rooms, states)
@@ -695,7 +698,7 @@ class TestMinCycle(unittest.TestCase):
 
     def test_zero_minimum_time_changes_immediately(self):
         s = settings(min_cycle_minutes=0)
-        states = states_of(self.rooms, {"salon": 19.6})
+        states = states_of(self.rooms, {"salon": 20.0})  # above target + hysteresis
         states["salon"].splits_on = True
         states["salon"].last_change = NOW
         house = compute_house(s, house_inputs(), self.rooms, states)
@@ -1217,13 +1220,13 @@ class TestCompressorCooperation(unittest.TestCase):
         return states_of(self.rooms, merged)
 
     def test_room_in_the_hysteresis_band_joins_a_running_compressor(self):
-        states = self.states(c1=18.0, c2=18.8)  # c1 requests, c2 in [18.7, 19.0)
+        states = self.states(c1=18.0, c2=18.8, c3=19.4)  # c1 requests, c2 in band
         house = compute_house(settings(), house_inputs(), self.rooms, states)
         self.assertTrue(house.room("c1").want_splits)
         self.assertFalse(house.room("c1").cooperative)
         self.assertTrue(house.room("c2").want_splits)
         self.assertTrue(house.room("c2").cooperative)
-        # c3 is at its target: outside the band, it does not join.
+        # c3 is above target + hysteresis: outside the band, it does not join.
         self.assertFalse(house.room("c3").want_splits)
         self.assertFalse(house.room("c3").cooperative)
         # The salon has no compressor: it never joins.
@@ -1302,13 +1305,13 @@ class TestCompressorCooperation(unittest.TestCase):
         house = compute_house(settings(), house_inputs(), self.rooms, states)
         update_room_states(house, states, boiler_heating=False)
         self.assertTrue(states["c2"].cooperative)
-        # Next pass: c1 reached its target and stopped, c2 is still on
-        # and in the band, its last change is old enough.
-        states["c1"].temp = 19.0
+        # Next pass: c1 is above target + hysteresis and stopped, c2 is
+        # still on and in the band, its last change is old enough.
+        states["c1"].temp = 19.4
         states["c1"].splits_on = False
         states["c2"].splits_on = True
         states["c2"].last_change = NOW - timedelta(minutes=10)
-        house = compute_house(settings(), house_inputs(), self.rooms, states)
+        house = compute_house(settings(min_cycle_minutes=5), house_inputs(), self.rooms, states)
         self.assertFalse(house.room("c1").want_splits)
         self.assertFalse(house.room("c2").want_splits)  # stops with c1
         self.assertFalse(house.room("c2").cooperative)
@@ -1340,16 +1343,16 @@ class TestCompressorCooperation(unittest.TestCase):
         self.assertTrue(house.room("c2").want_splits)
         self.assertFalse(house.room("c2").cooperative)
 
-    def test_held_room_still_stops_at_its_own_target(self):
-        # The held room never overheats: at its target it stops even
-        # while the group runs.
+    def test_held_room_stops_above_target_plus_hysteresis(self):
+        # The held room stops once above its own target + hysteresis,
+        # even while the group runs.
         states = self.states(c1=18.0, c2=18.8)
         house = compute_house(settings(), house_inputs(), self.rooms, states)
         update_room_states(house, states, boiler_heating=False)
         states["c2"].splits_on = True
-        states["c2"].temp = 19.0  # at target
+        states["c2"].temp = 19.4  # above target + hysteresis
         states["c2"].last_change = NOW - timedelta(minutes=10)
-        house = compute_house(settings(), house_inputs(), self.rooms, states)
+        house = compute_house(settings(min_cycle_minutes=5), house_inputs(), self.rooms, states)
         self.assertTrue(house.room("c1").want_splits)
         self.assertFalse(house.room("c2").want_splits)
         self.assertFalse(house.room("c2").cooperative)
@@ -1400,15 +1403,15 @@ class TestCoolSeason(unittest.TestCase):
         )
         self.assertFalse(house.room("salon").want_splits)
 
-    def test_cool_running_split_stops_at_target(self):
+    def test_cool_running_split_stops_below_target_minus_hysteresis(self):
         s = settings()
         r = room(
             "salon", "Salon", "sensor.salon", target=19.5,
             switches=("switch.salon",), climates=("climate.salon",),
         )
-        st = states_of([r], {"salon": 25.5})
+        st = states_of([r], {"salon": 25.5})  # below 26 - 0.3: stop cooling
         st["salon"].splits_on = True
-        st["salon"].last_change = NOW - timedelta(minutes=10)
+        st["salon"].last_change = NOW - timedelta(minutes=40)
         house = compute_house(
             s, house_inputs(outdoor_temp=30.0, cool_season=True), [r], st
         )
