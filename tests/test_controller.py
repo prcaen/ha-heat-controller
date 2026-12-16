@@ -15,6 +15,7 @@ try:
 except ImportError:  # pragma: no cover
     raise unittest.SkipTest("homeassistant is not installed")
 
+from homeassistant.components.logbook import EVENT_LOGBOOK_ENTRY
 from homeassistant.util import dt as dt_util
 
 from custom_components.heat_controller import controller as controller_module
@@ -1132,6 +1133,12 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         shared.set_away_mode(False)
         await controller._update_locked()
         self.assertFalse(any(call[0] == "notify" for call in services.calls))
+        logbook_messages = [
+            call.args[1]["message"]
+            for call in controller.hass.bus.async_fire.call_args_list
+            if call.args[0] == EVENT_LOGBOOK_ENTRY
+        ]
+        self.assertTrue(any("Away mode" in m for m in logbook_messages))
 
     async def test_heating_start_stop_notification_with_source_and_target(self):
         controller, shared, services, states = build(
@@ -1249,6 +1256,12 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         shared.set_away_mode(True)
         await controller._update_locked()
         self.assertFalse(any(call[0] == "notify" for call in services.calls))
+        logbook_messages = [
+            call.args[1]["message"]
+            for call in controller.hass.bus.async_fire.call_args_list
+            if call.args[0] == EVENT_LOGBOOK_ENTRY
+        ]
+        self.assertTrue(any("Away mode" in m for m in logbook_messages))
 
     def test_source_labels_follow_the_configured_language(self):
         controller, shared, services, states = build()
