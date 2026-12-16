@@ -109,7 +109,6 @@ class Settings:
     return_time: timedelta = timedelta(hours=18)
     # Hybrid (multi-room) regulation.
     split_offset: float = 2.0
-    boiler_demand_setpoint: float = 21.0
     split_fan_preset: str = "auto"
     solar_bonus: float = 0.5
     surplus_threshold: float = 500.0

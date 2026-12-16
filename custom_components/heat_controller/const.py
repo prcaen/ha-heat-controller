@@ -77,7 +77,6 @@ CONF_RETURN_TIME = "return_time"
 
 # Hybrid (multi-room) settings.
 CONF_SPLIT_OFFSET = "split_offset"
-CONF_BOILER_DEMAND_SETPOINT = "boiler_demand_setpoint"
 CONF_SPLIT_FAN_PRESET = "split_fan_preset"
 CONF_SOLAR_BONUS = "solar_bonus"
 CONF_SURPLUS_THRESHOLD = "surplus_threshold"
@@ -106,7 +105,6 @@ DEFAULT_DAY_END = "22:00:00"
 DEFAULT_RETURN_TIME = "18:00:00"
 
 DEFAULT_SPLIT_OFFSET = 2.0
-DEFAULT_BOILER_DEMAND_SETPOINT = 21.0
 DEFAULT_SPLIT_FAN_PRESET = "auto"
 DEFAULT_SOLAR_BONUS = 0.5
 DEFAULT_SURPLUS_THRESHOLD = 500.0
@@ -154,7 +152,6 @@ SETTING_DEFAULTS = {
     CONF_DAY_END_WEEKEND: DEFAULT_DAY_END,
     CONF_RETURN_TIME: DEFAULT_RETURN_TIME,
     CONF_SPLIT_OFFSET: DEFAULT_SPLIT_OFFSET,
-    CONF_BOILER_DEMAND_SETPOINT: DEFAULT_BOILER_DEMAND_SETPOINT,
     CONF_SPLIT_FAN_PRESET: DEFAULT_SPLIT_FAN_PRESET,
     CONF_SOLAR_BONUS: DEFAULT_SOLAR_BONUS,
     CONF_SURPLUS_THRESHOLD: DEFAULT_SURPLUS_THRESHOLD,
@@ -214,10 +211,6 @@ SETTING_NUMBERS: dict[str, dict[str, Any]] = {
     },
     CONF_SPLIT_OFFSET: {
         "min": 0.0, "max": 10.0, "step": 0.5, "unit": "°C",
-        "device_class": "temperature",
-    },
-    CONF_BOILER_DEMAND_SETPOINT: {
-        "min": 10.0, "max": 30.0, "step": 0.5, "unit": "°C",
         "device_class": "temperature",
     },
     CONF_SOLAR_BONUS: {

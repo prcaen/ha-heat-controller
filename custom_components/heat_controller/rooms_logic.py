@@ -9,7 +9,8 @@ boiler demand). The controller owns the state and does the I/O.
 Strategy (mild day, outdoor >= threshold; an unavailable outdoor
 sensor counts as cold, so the boiler is used):
 the splits regulate each room; the boiler thermostat stays at the idle
-(rest) setpoint and is only raised to the demand setpoint while a
+(rest) setpoint and is only raised to the demand setpoint — derived from
+the general setpoint, i.e. the highest of the room targets — while a
 boiler-trigger room is below its target (or a split room stalls, handled
 by the caller). Cold outside, night or away: the splits are off and the
 boiler follows the thermostat room's target, raised to the demand
@@ -143,10 +144,11 @@ class HouseInputs:
     away_end: Optional[datetime] = None  # planned return (away mode)
     forecast: Optional[float] = None  # average forecast outdoor temperature
     cool_season: bool = False  # latched: hot outside, the splits cool
-    # False while the boiler demand debounce holds: a latched demand is
-    # not released before the minimum run/stop time has passed, so a
-    # room sensor fluttering across its dead band cannot sawtooth the
-    # demand (and the boiler setpoint) every minute.
+    # False while the boiler demand debounce holds: the global demand
+    # keeps its previous value until the minimum run/stop time has
+    # passed since its last change, so a room sensor fluttering across
+    # its dead band (or a transient fallback) cannot sawtooth the
+    # demand (and the boiler setpoint) every minute: real min-on/min-off.
     demand_hold_expired: bool = True
 
 
@@ -386,12 +388,16 @@ def compute_house(
     states: dict[str, RoomState],
     trigger_demand: bool = False,
     fallback_demand: bool = False,
+    demand: bool = False,
 ) -> HouseDecision:
     """Compute the hybrid decision for all the rooms and the boiler.
 
     `trigger_demand` is the latched demand of the previous cycle (the
     boiler keeps heating until every trigger room is back at its
-    target); `fallback_demand` comes from the stall detection.
+    target); `fallback_demand` comes from the stall detection. `demand`
+    is the latched global demand of the previous cycle: while the
+    debounce window runs (`demand_hold_expired` False), the global
+    demand keeps that value (minimum run/stop time on the boiler).
     """
     mode = house_mode(settings, inputs)
     cool = inputs.cool_season
@@ -673,19 +679,28 @@ def compute_house(
         if states[d.room_id].config.boiler_trigger
     ):
         trigger_demand = False
-    demand = trigger_demand or fallback_demand
     if cool:
         # The boiler only heats: no demand at all in the cooling season.
         trigger_demand = False
         demand = False
+    elif inputs.demand_hold_expired:
+        demand = trigger_demand or fallback_demand
+    # Otherwise the debounce holds: the global demand keeps its latched
+    # value from the previous cycle (minimum run/stop time, both ways).
 
     # Normal boiler setpoint: the thermostat room's target.
     thermostat = next((r for r in rooms if r.thermostat_room), None)
     if thermostat is not None:
         normal = next((d.target for d in decisions if d.room_id == thermostat.id), None)
     else:
-        targets = [d.target for d in decisions if d.target is not None]
+        normal = None
+    targets = [d.target for d in decisions if d.target is not None]
+    if normal is None:
         normal = max(targets) if targets else None
+    # Demand setpoint: derived from the general setpoint (the highest of
+    # the room targets), so the boiler aims at a real house setpoint
+    # instead of a separate fixed temperature.
+    demand_target = max(targets) if targets else normal
 
     # The house is in "splits mode" during the real day period when the
     # outdoor allows it; outside the day period, only while a room
@@ -714,14 +729,15 @@ def compute_house(
     setpoint: Optional[float]
     if splits_first:
         # Mild day: the splits do the work; the boiler only steps in on
-        # a demand from a trigger room (or a stalled split).
+        # a demand from a trigger room (or a stalled split), at the
+        # demand setpoint derived from the general setpoint.
         setpoint = (
-            settings.boiler_demand_setpoint if demand else settings.idle_setpoint
+            demand_target
+            if demand and demand_target is not None
+            else settings.idle_setpoint
         )
     elif normal is not None:
-        setpoint = (
-            max(normal, settings.boiler_demand_setpoint) if demand else normal
-        )
+        setpoint = demand_target if demand and demand_target is not None else normal
     else:
         setpoint = None
 

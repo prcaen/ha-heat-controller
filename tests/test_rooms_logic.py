@@ -35,7 +35,6 @@ def settings(**kwargs) -> Settings:
         frost_setpoint=7.0,
         hysteresis=0.3,
         split_offset=2.0,
-        boiler_demand_setpoint=21.0,
     )
     base.update(
         day_start_week=timedelta(hours=7),
@@ -280,7 +279,7 @@ class TestBoiler(unittest.TestCase):
         states = states_of(self.rooms, {"salon": 19.0, "cuisine": 19.0, "bain": 18.5})
         house = compute_house(settings(), house_inputs(), self.rooms, states)
         self.assertTrue(house.boiler_demand)
-        self.assertEqual(house.boiler_setpoint, 21.0)
+        self.assertEqual(house.boiler_setpoint, 19.5)  # highest room target
         self.assertTrue(house.trigger_demand)
         # The demand latches: cuisine warms up but bain has not.
         states["bain"].temp = 18.9
@@ -289,7 +288,7 @@ class TestBoiler(unittest.TestCase):
             settings(), house_inputs(), self.rooms, states, trigger_demand=True
         )
         self.assertTrue(house.boiler_demand)
-        self.assertEqual(house.boiler_setpoint, 21.0)
+        self.assertEqual(house.boiler_setpoint, 19.5)
         # Every trigger room back at target: the boiler rests again.
         states["bain"].temp = 19.5
         states["cuisine"].temp = 19.5
@@ -313,7 +312,7 @@ class TestBoiler(unittest.TestCase):
             settings(), house_inputs(outdoor_temp=0.0), self.rooms, states
         )
         self.assertTrue(house.boiler_demand)
-        self.assertEqual(house.boiler_setpoint, 21.0)  # max(normal, demand)
+        self.assertEqual(house.boiler_setpoint, 19.5)  # derived from the general setpoint
 
     def test_unknown_outdoor_boiler_mode_trigger_rooms_demand_the_boiler(self):
         states = states_of(self.rooms, {"salon": 19.0, "cuisine": 18.0, "bain": 18.5})
@@ -325,7 +324,7 @@ class TestBoiler(unittest.TestCase):
         self.assertTrue(house.room("cuisine").boiler_trigger_cold)
         self.assertTrue(house.room("bain").boiler_trigger_cold)
         self.assertTrue(house.boiler_demand)
-        self.assertEqual(house.boiler_setpoint, 21.0)  # max(normal, demand)
+        self.assertEqual(house.boiler_setpoint, 19.5)  # derived from the general setpoint
 
     def test_night_uses_the_night_setpoint(self):
         states = states_of(self.rooms, {"salon": 19.0, "cuisine": 19.0, "bain": 19.0})
@@ -357,14 +356,50 @@ class TestBoiler(unittest.TestCase):
         states["salon"].temp = 19.7
         house = compute_house(settings(), house_inputs(
             demand_hold_expired=False
-        ), rooms, states, trigger_demand=True)
+        ), rooms, states, trigger_demand=True, demand=True)
         self.assertTrue(house.boiler_demand)
         # Once the debounce expired, the release applies.
         house = compute_house(settings(), house_inputs(
             demand_hold_expired=True
-        ), rooms, states, trigger_demand=True)
+        ), rooms, states, trigger_demand=True, demand=True)
         self.assertFalse(house.boiler_demand)
         self.assertFalse(house.trigger_demand)
+
+    def test_global_demand_min_on_min_off(self):
+        """The global demand (trigger or fallback) is held for the
+        minimum run/stop time in both directions: no short cycles."""
+        rooms = [
+            room("salon", "Salon", "sensor.salon", target=19.5, thermostat_room=True),
+        ]
+        states = states_of(rooms, {"salon": 19.0})
+        # A fallback demand appears: the demand switches on.
+        house = compute_house(
+            settings(), house_inputs(), rooms, states, fallback_demand=True
+        )
+        self.assertTrue(house.boiler_demand)
+        # The room recovers, but the fallback clears within the debounce
+        # window: the demand is held on (minimum run time).
+        states["salon"].temp = 19.7
+        house = compute_house(
+            settings(), house_inputs(demand_hold_expired=False), rooms, states,
+            fallback_demand=False, demand=True,
+        )
+        self.assertTrue(house.boiler_demand)
+        # Once the debounce expired, the demand releases.
+        house = compute_house(
+            settings(), house_inputs(demand_hold_expired=True), rooms, states,
+            fallback_demand=False, demand=True,
+        )
+        self.assertFalse(house.boiler_demand)
+        # A fresh trigger within the stop window is held off (minimum
+        # stop time): the salon is below target - hysteresis.
+        states["salon"].temp = 19.0
+        house = compute_house(
+            settings(), house_inputs(demand_hold_expired=False), rooms, states,
+            trigger_demand=False, demand=False,
+        )
+        self.assertTrue(house.trigger_demand)  # latched, but held off globally
+        self.assertFalse(house.boiler_demand)
 
     def test_frost_floor(self):
         states = states_of(self.rooms, {"salon": 12.0, "cuisine": 12.0, "bain": 12.0})
@@ -385,7 +420,7 @@ class TestBoiler(unittest.TestCase):
             self.rooms, states,
         )
         self.assertTrue(house.boiler_demand)
-        self.assertEqual(house.boiler_setpoint, 21.0)
+        self.assertEqual(house.boiler_setpoint, 7.0)  # frost floor, derived from the targets
 
 
 class TestSources(unittest.TestCase):
@@ -481,7 +516,7 @@ class TestBoilerFallback(unittest.TestCase):
             fallback_demand=state.fallback,
         )
         self.assertTrue(house.boiler_demand)
-        self.assertEqual(house.boiler_setpoint, 21.0)
+        self.assertEqual(house.boiler_setpoint, 19.5)  # highest room target
 
     def test_progress_resets_the_window(self):
         states = states_of(self.rooms, {"salon": 17.0})

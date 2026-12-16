@@ -503,7 +503,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(shared.demand)
         self.assertIn(
-            ("climate", "set_temperature", "climate.boiler", None, 21.0), calls
+            ("climate", "set_temperature", "climate.boiler", None, 19.5), calls
         )
         # The demand latches through the passes.
         states.set("sensor.cuisine_temp", "19.4")
@@ -511,7 +511,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(controller._trigger_demand)
         # Release (after the debounce window has expired).
         states.set("sensor.cuisine_temp", "19.5")
-        controller._trigger_changed_at = dt_util.now() - timedelta(minutes=6)
+        controller._demand_changed_at = dt_util.now() - timedelta(minutes=6)
         await controller._update_locked()
         self.assertFalse(controller._trigger_demand)
         calls = summarise(services)
@@ -531,7 +531,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         states.set("sensor.cuisine_temp", "19.0")
         await controller._update_locked()
         self.assertTrue(controller._trigger_demand)
-        self.assertIsNotNone(controller._trigger_changed_at)
+        self.assertIsNotNone(controller._demand_changed_at)
 
         # The cuisine recovers, but within the minimum run/stop time
         # the demand holds: no sawtooth on a fluttering sensor.
@@ -540,7 +540,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(controller._trigger_demand)
 
         # After the debounce window, the demand releases.
-        controller._trigger_changed_at = dt_util.now() - timedelta(minutes=6)
+        controller._demand_changed_at = dt_util.now() - timedelta(minutes=6)
         await controller._update_locked()
         self.assertFalse(controller._trigger_demand)
 
@@ -819,7 +819,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(shared.demand)
         self.assertIn(
-            ("climate", "set_temperature", "climate.boiler", None, 21.0), calls
+            ("climate", "set_temperature", "climate.boiler", None, 19.5), calls
         )
         self.assertTrue(any("not reaching the target" in line for line in logs.output))
         # The warning is emitted once, not at every pass.

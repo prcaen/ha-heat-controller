@@ -38,7 +38,6 @@
           "day_end_weekend": "Day period end (weekend)",
           "return_time": "Return time in away mode",
           "split_offset": "Split setpoint offset (°C)",
-          "boiler_demand_setpoint": "Boiler demand setpoint (°C)",
           "split_fan_preset": "Split fan preset",
           "solar_bonus": "Solar surplus bonus (°C)",
           "surplus_threshold": "Solar surplus threshold (W)",
@@ -94,7 +93,6 @@
           "day_end_weekend": "Day period end (weekend)",
           "return_time": "Return time in away mode",
           "split_offset": "Split setpoint offset (°C)",
-          "boiler_demand_setpoint": "Boiler demand setpoint (°C)",
           "split_fan_preset": "Split fan preset",
           "solar_bonus": "Solar surplus bonus (°C)",
           "surplus_threshold": "Solar surplus threshold (W)",
@@ -269,9 +267,6 @@
       },
       "split_offset": {
         "name": "Split setpoint offset"
-      },
-      "boiler_demand_setpoint": {
-        "name": "Boiler demand setpoint"
       },
       "solar_bonus": {
         "name": "Solar surplus bonus"
