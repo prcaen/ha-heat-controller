@@ -30,7 +30,8 @@ current temperature) and it stops with the requesting room.
 
 Cooling season (summer, `cool_season` latched on the outdoor
 temperature): the splits cool instead of heating — the regulation is
-mirrored (start above target + hysteresis, stop at target), the boiler
+mirrored (start above target + hysteresis, stop below target -
+hysteresis), the boiler
 rests at the idle setpoint (it only heats: no demand, fallback,
 pre-heating or learning in the cooling season) and the solar surplus
 bonus does not apply.
@@ -525,15 +526,16 @@ def compute_house(
 
         if room.has_splits and controllable and room_allowed and not left_alone:
             # Hysteresis regulation. Heating: start below target -
-            # hysteresis, stop back at the target. Cooling: the mirror
-            # image, start above target + hysteresis, stop at the target.
+            # hysteresis, stop only back above target + hysteresis.
+            # Cooling: the mirror image, start above target + hysteresis,
+            # stop below target - hysteresis.
             if cool:
                 if state.splits_on:
-                    want = temp > target
+                    want = temp > target - settings.hysteresis
                 else:
                     want = temp > target + settings.hysteresis
             elif state.splits_on:
-                want = temp < target
+                want = temp < target + settings.hysteresis
             else:
                 want = temp < target - settings.hysteresis
             # Compressor protection: a non-forced change of state waits
@@ -605,15 +607,19 @@ def compute_house(
         return decision.temp < decision.target - settings.hysteresis
 
     def in_band(decision: RoomDecision) -> bool:
-        """The room sits inside the hysteresis band next to its target."""
+        """The room sits inside the hysteresis band around its target."""
         if decision.temp is None or decision.target is None:
             return False
         if cool:
-            return decision.target < decision.temp <= decision.target + settings.hysteresis
+            return (
+                decision.target - settings.hysteresis
+                < decision.temp
+                <= decision.target + settings.hysteresis
+            )
         return (
             decision.target - settings.hysteresis
             <= decision.temp
-            < decision.target
+            < decision.target + settings.hysteresis
         )
 
     def requests_heat(decision: RoomDecision) -> bool:
@@ -666,7 +672,7 @@ def compute_house(
                 decision.cooperative = False
 
     # Boiler demand: latched while any trigger room is too cold, released
-    # only when all of them are back at their target — and only once the
+    # only when all of them are back above target + hysteresis — and only once the
     # demand debounce (the minimum run/stop time) has expired, so a
     # sensor fluttering across its dead band cannot flip the demand
     # every pass.
@@ -674,7 +680,8 @@ def compute_house(
     if any(d.boiler_trigger_cold for d in controllable_trigger):
         trigger_demand = True
     elif inputs.demand_hold_expired and all(
-        not d.boiler_trigger_cold and d.temp >= d.target  # type: ignore[operator]
+        not d.boiler_trigger_cold
+        and d.temp >= d.target + settings.hysteresis  # type: ignore[operator]
         for d in controllable_trigger
         if states[d.room_id].config.boiler_trigger
     ):

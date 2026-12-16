@@ -428,7 +428,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
             subentries=subentries,
         )
         states.set("sensor.c1_temp", "18.0")  # cold: requests heat
-        states.set("sensor.c2_temp", "19.2")  # in the hysteresis band [19.2, 19.5)
+        states.set("sensor.c2_temp", "19.2")  # in the hysteresis band [19.2, 19.8)
         states.set("switch.c1", "off")
         states.set("switch.c2", "off")
         states.set("climate.c1", "off", dict(CLIMATE_ATTRIBUTES))
@@ -448,9 +448,9 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("climate", "set_temperature", "climate.c1", None, 21.5), calls)
         self.assertIn(("climate", "set_temperature", "climate.c2", None, 21.0), calls)
 
-        # Next pass: c1 reached its target, the held room stops with it.
+        # Next pass: c1 is above target + hysteresis, the held room stops with it.
         services.calls.clear()
-        states.set("sensor.c1_temp", "19.5")
+        states.set("sensor.c1_temp", "20.0")
         await controller._update_locked()
         self.assertFalse(shared.house.room("c1").want_splits)
         self.assertFalse(shared.house.room("c2").want_splits)
@@ -509,9 +509,9 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         states.set("sensor.cuisine_temp", "19.4")
         await controller._update_locked()
         self.assertTrue(controller._trigger_demand)
-        # Release (after the debounce window has expired).
-        states.set("sensor.cuisine_temp", "19.5")
-        controller._demand_changed_at = dt_util.now() - timedelta(minutes=6)
+        # Release (after the debounce window has expired, default 30 min).
+        states.set("sensor.cuisine_temp", "19.9")
+        controller._demand_changed_at = dt_util.now() - timedelta(minutes=31)
         await controller._update_locked()
         self.assertFalse(controller._trigger_demand)
         calls = summarise(services)
@@ -539,8 +539,10 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         await controller._update_locked()
         self.assertTrue(controller._trigger_demand)
 
-        # After the debounce window, the demand releases.
-        controller._demand_changed_at = dt_util.now() - timedelta(minutes=6)
+        # After the debounce window (default 30 min) and above
+        # target + hysteresis, the demand releases.
+        states.set("sensor.cuisine_temp", "19.9")
+        controller._demand_changed_at = dt_util.now() - timedelta(minutes=31)
         await controller._update_locked()
         self.assertFalse(controller._trigger_demand)
 
@@ -630,7 +632,8 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-        # Six minutes later: the split stops.
+        # Above target + hysteresis six minutes later: the split stops.
+        states.set("sensor.salon_temp", "20.0")
         state.last_change = dt_util.now() - timedelta(minutes=6)
         await controller._update_locked()
         self.assertIn(
@@ -772,9 +775,10 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(state.override_since)
         self.assertFalse(shared.house.room("salon").left_alone)
 
-        # The room is driven again: target reached, the split stops.
-        states.set("sensor.salon_temp", "19.6")
-        state.last_change = dt_util.now() - timedelta(minutes=10)
+        # The room is driven again: above target + hysteresis and past the
+        # minimum run time (default 30 min), the split stops.
+        states.set("sensor.salon_temp", "20.0")
+        state.last_change = dt_util.now() - timedelta(minutes=31)
         calls_before = len(services.calls)
         await controller._update_locked()
         calls = summarise(services)
@@ -830,6 +834,9 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         states.set("sensor.salon_temp", "19.6")
         await controller._update_locked()
         self.assertFalse(controller.room_states["salon"].fallback)
+        # The minimum run time (default 30 min) has passed: the demand
+        # releases and the boiler rests.
+        controller._demand_changed_at = dt_util.now() - timedelta(minutes=31)
         await controller._update_locked()
         calls = summarise(services)
         self.assertIn(
@@ -1161,9 +1168,10 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         notify_calls = [call for call in services.calls if call[0] == "notify"]
         self.assertEqual(len(notify_calls), 1)
 
-        # The salon is back at target (past the minimum run time): stop.
+        # The salon is above target + hysteresis (past the minimum run
+        # time, default 30 min): stop.
         states.set("sensor.salon_temp", "20.0")
-        controller.room_states["salon"].last_change = dt_util.now() - timedelta(minutes=6)
+        controller.room_states["salon"].last_change = dt_util.now() - timedelta(minutes=31)
         await controller._update_locked()
         self.assertFalse(shared.decision.heating_needed)
         notify_calls = [call for call in services.calls if call[0] == "notify"]
@@ -1236,7 +1244,7 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         states.set("sensor.salon_temp", "17.0")
         await controller._update_locked()
         states.set("sensor.salon_temp", "20.0")
-        controller.room_states["salon"].last_change = dt_util.now() - timedelta(minutes=6)
+        controller.room_states["salon"].last_change = dt_util.now() - timedelta(minutes=31)
         await controller._update_locked()
         shared.set_away_mode(True)
         await controller._update_locked()

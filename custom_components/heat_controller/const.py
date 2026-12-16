@@ -109,7 +109,7 @@ DEFAULT_SPLIT_FAN_PRESET = "auto"
 DEFAULT_SOLAR_BONUS = 0.5
 DEFAULT_SURPLUS_THRESHOLD = 500.0
 DEFAULT_FALLBACK_MINUTES = 120
-DEFAULT_MIN_CYCLE_MINUTES = 5
+DEFAULT_MIN_CYCLE_MINUTES = 30
 DEFAULT_INITIAL_PREHEAT_MINUTES = 60
 DEFAULT_MAX_PREHEAT_MINUTES = 180
 DEFAULT_MANUAL_OVERRIDE_MINUTES = 180  # 3 h: a manual split change leaves the room alone
@@ -226,7 +226,7 @@ SETTING_NUMBERS: dict[str, dict[str, Any]] = {
         "device_class": "duration", "mode": "box",
     },
     CONF_MIN_CYCLE_MINUTES: {
-        "min": 0.0, "max": 60.0, "step": 1.0, "unit": "min",
+        "min": 30.0, "max": 120.0, "step": 1.0, "unit": "min",
         "device_class": "duration",
     },
     CONF_INITIAL_PREHEAT_MINUTES: {
