@@ -1312,6 +1312,33 @@ class TestHybridRooms(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertTrue(any("Away mode" in m for m in logbook_messages))
 
+    async def test_logbook_entry_is_attached_to_the_heating_state_sensor(self):
+        controller, shared, services, states = build(
+            {"notify_service": "send_message", "notifications_enabled": False},
+            subentries=self.rooms_subentries(),
+        )
+        self.seed_room_states(states)
+        registry = MagicMock()
+        registry.async_get_entity_id.return_value = (
+            "sensor.climate_controller_heating_state"
+        )
+        with patch.object(controller_module.er, "async_get", return_value=registry):
+            shared.set_away_mode(True)
+            await controller._update_locked()
+        logbook_entries = [
+            call.args[1]
+            for call in controller.hass.bus.async_fire.call_args_list
+            if call.args[0] == EVENT_LOGBOOK_ENTRY
+        ]
+        self.assertTrue(logbook_entries)
+        self.assertTrue(
+            all(
+                e["entity_id"] == "sensor.climate_controller_heating_state"
+                for e in logbook_entries
+            )
+        )
+        self.assertFalse(any(call[0] == "notify" for call in services.calls))
+
     def test_source_labels_follow_the_configured_language(self):
         controller, shared, services, states = build()
         controller.hass.config.language = "fr"

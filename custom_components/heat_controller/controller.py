@@ -27,6 +27,7 @@ from homeassistant.const import (
 )
 from homeassistant.components import logbook
 from homeassistant.core import Event, HomeAssistant, State, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -959,6 +960,18 @@ class HeatController:
                 break
         return self._forecast_temp
 
+    def _logbook_entity_id(self) -> Optional[str]:
+        """Entity the logbook entries are attached to.
+
+        The Activity feed only shows entries bound to an entity, so the
+        events are linked to the heating state sensor of this entry.
+        """
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{self.entry_id}_heating_state"
+        )
+        return entity_id if isinstance(entity_id, str) else None
+
     def _notification_catalog(self) -> dict[str, str]:
         """Notification messages in the configured language."""
         language = str(getattr(self.hass.config, "language", "en") or "en")
@@ -1011,6 +1024,7 @@ class HeatController:
             name=NOTIFICATION_TITLE,
             message=message,
             domain=DOMAIN,
+            entity_id=self._logbook_entity_id(),
         )
         if not self.settings.notifications_enabled:
             return
